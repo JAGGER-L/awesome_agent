@@ -826,6 +826,39 @@ async def test_delete_rejects_windows_rooted_paths_before_filesystem_access(
 
 
 @pytest.mark.asyncio
+async def test_recursive_delete_checks_all_prior_edits_before_removing_any_node(
+    tmp_path: Path, application_database: ApplicationSQLite
+) -> None:
+    executor, context, journal, workspace, _ = await modifying_fixture(
+        tmp_path, application_database
+    )
+    target = workspace / "target"
+    target.mkdir()
+    other = target / "a.txt"
+    other.write_bytes(b"preserve")
+    edited = target / "z.txt"
+    edited.write_bytes(b"A")
+    changed = await executor.execute(
+        ToolRequest(
+            call_id="first",
+            tool_name="edit_file",
+            arguments={"path": "target/z.txt", "old_string": "A", "new_string": "B"},
+        ),
+        context=context,
+    )
+    assert changed.status is ToolStatus.SUCCESS
+    edited.write_bytes(b"C")
+    result = await executor.execute(
+        ToolRequest(call_id="second", tool_name="delete", arguments={"path": "target"}),
+        context=context,
+    )
+    assert result.error is not None and result.error.code is ToolErrorCode.CONFLICT
+    assert edited.read_bytes() == b"C"
+    assert other.read_bytes() == b"preserve"
+    assert len((await journal.seal(context.change_set_id or "")).files) == 1
+
+
+@pytest.mark.asyncio
 async def test_delete_capacity_fails_before_removing_any_node(
     tmp_path: Path,
     application_database: ApplicationSQLite,

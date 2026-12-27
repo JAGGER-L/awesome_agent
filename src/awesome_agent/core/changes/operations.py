@@ -254,7 +254,7 @@ class ChangeOperations:
         if change_set.reversibility is ChangeReversibility.NONE:
             raise ChangeNotReversible("ChangeSet contains only unmanaged effects.")
 
-        changes = list(merge_file_changes(change_set.files))
+        changes = list(merge_file_changes(change_set.files, require_continuity=True))
         prepared: list[_PreparedRestore] = []
         applied: list[_PreparedRestore] = []
         committed = False

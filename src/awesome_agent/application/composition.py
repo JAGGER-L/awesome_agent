@@ -3408,7 +3408,7 @@ class _LocalApplicationBackend:
             if change_set.lifecycle is ChangeLifecycle.UNDONE:
                 return 0
             try:
-                return len(merge_file_changes(change_set.files))
+                return len({item.path for item in merge_file_changes(change_set.files)})
             except ChangeLifecycleError:
                 continue
         return 0

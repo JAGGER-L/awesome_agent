@@ -66,8 +66,8 @@
     {
       "english_source": "docs/architecture/tools-and-changes.md",
       "chinese_source": "docs/architecture/tools-and-changes.zh-CN.md",
-      "english_sha256": "91dcff2abda2a6d8d30cd786073253208938ce5a9bdab51f65b391cf2a38ec57",
-      "chinese_sha256": "4471c8b17b182030b929fc37f5d3c11952a47650c0930a8dcef06bc19a98c7f0"
+      "english_sha256": "701a9df0af02cd61087ea508f394f2af756fd17672d0b75b2c425bafd86f5582",
+      "chinese_sha256": "13384ee62d81ed211b67af9f751447649cf81ad09905fa74a7b9830a1876129f"
     },
     {
       "english_source": "docs/concepts/README.md",
@@ -234,8 +234,8 @@
     {
       "english_source": "docs/user-guide/changes.md",
       "chinese_source": "docs/user-guide/changes.zh-CN.md",
-      "english_sha256": "db9130c8ea1c271e8be5524e0ad350df6b92ee07d4c7288a5a090273774b7d18",
-      "chinese_sha256": "a04e997ea959d8450b351bc0bcc5aa1df53175fc2731bea689e90f34f6919186"
+      "english_sha256": "c18083980fbfab384854e83950fdb7c9b7abc808561c0a1a87957fe252541025",
+      "chinese_sha256": "75456b9c03d8c8c9346266d73517dbc0ca231f33406c2daa2ade11a720532898"
     },
     {
       "english_source": "docs/user-guide/commands.md",

@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from awesome_agent.core.changes.errors import (
     ChangeBlobCorrupt,
+    ChangeConflict,
     ChangeLifecycleError,
     ChangeSetNotFound,
 )
@@ -73,10 +75,45 @@ class ChangeAnalysis(BaseModel):
     changes: tuple[ChangeDelta, ...] = Field(default=(), max_length=1_000)
 
 
-def merge_file_changes(changes: list[FileChange]) -> tuple[FileChange, ...]:
+def _discontinuous_paths(changes: list[FileChange]) -> set[str]:
+    """Check original transitions before a create/delete pair can cancel out."""
+    previous: dict[Path, FileChange] = {}
+    broken: set[str] = set()
+    for change in changes:
+        key = Path(change.path)
+        prior = previous.get(key)
+        if prior is not None and (
+            prior.path != change.path
+            or not prior.matches_after(
+                change.before_hash, change.resolved_before_node_type, change.before_mode
+            )
+        ):
+            broken.update((prior.path, change.path))
+        previous[key] = change
+    return broken
+
+
+def merge_file_changes(
+    changes: list[FileChange], *, require_continuity: bool = False
+) -> tuple[FileChange, ...]:
+    broken = _discontinuous_paths(changes)
+    if broken and require_continuity:
+        raise ChangeConflict(
+            "Discontinuous history. Review the separate edits with /diff."
+        )
+    return _merge_continuous(changes, broken)
+
+
+def _merge_continuous(
+    changes: list[FileChange], broken: set[str]
+) -> tuple[FileChange, ...]:
+    segments: list[FileChange] = []
     merged: dict[str, FileChange] = {}
     order: list[str] = []
     for change in changes:
+        if change.path in broken:
+            segments.append(change)
+            continue
         existing = merged.get(change.path)
         if existing is None:
             merged[change.path] = change.model_copy(
@@ -115,7 +152,7 @@ def merge_file_changes(changes: list[FileChange]) -> tuple[FileChange, ...]:
                 "after_mode": change.after_mode,
             }
         )
-    return tuple(merged[path] for path in order)
+    return tuple(merged[path] for path in order) + tuple(segments)
 
 
 class ChangeAnalyzer:
@@ -171,10 +208,17 @@ class ChangeAnalyzer:
 
     async def analyze(self, change_set_id: str) -> ChangeAnalysis:
         change_set = await self._get(change_set_id)
+        broken = _discontinuous_paths(change_set.files)
         diff_parts: list[str] = []
+        if broken:
+            diff_parts.append(
+                "Discontinuous history. Undo and redo blocked. Separate edits for: "
+                + ", ".join(sorted(broken))
+                + "\n"
+            )
         deltas: list[ChangeDelta] = []
         for change in sorted(
-            merge_file_changes(change_set.files),
+            _merge_continuous(change_set.files, broken),
             key=lambda item: item.path,
         ):
             before = self._snapshot(change, before=True)

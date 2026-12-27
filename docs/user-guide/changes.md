@@ -59,6 +59,11 @@ match the ChangeSet's expected “after” state. If you or another process edit
 one file after the Turn, `/undo` returns a Workspace conflict and changes none
 of the set.
 
+If another editor changes a path between tool calls in the same Turn, the
+next recorded mutation on that path is refused. Review the file before
+starting a new Turn. For older sets with a gap between edits, `/diff` shows
+separate edits and both undo and redo refuse the entire set.
+
 When a conflict is legitimate, do not force the old restore. Compare the
 current file with `/diff` and manually integrate the desired portion in a new
 Turn.

@@ -47,6 +47,19 @@ class FileChange(BaseModel):
     before_mode: int | None = None
     after_mode: int | None = None
 
+    def matches_after(
+        self, digest: str | None, node_type: FileNodeType | None, mode: int | None
+    ) -> bool:
+        """A missing mode on an existing node does not prove continuity."""
+        if self.after_hash is None:
+            return digest is None and node_type is None and mode is None
+        return (
+            digest == self.after_hash
+            and node_type is self.resolved_after_node_type
+            and mode is not None
+            and mode == self.after_mode
+        )
+
     @property
     def resolved_before_node_type(self) -> FileNodeType | None:
         if self.before_hash is None:

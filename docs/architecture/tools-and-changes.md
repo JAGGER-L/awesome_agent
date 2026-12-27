@@ -309,7 +309,10 @@ discarded.
 
 ## Undo and redo transaction
 
-Undo/redo merges repeated path changes, binds all targets in one pinned
+Before merging repeated paths, undo and redo verify each recorded transition
+for matching existence, node type, content digest and mode. This check also
+covers net-zero paths. A gap blocks the entire set before writing any intent.
+For continuous history, Core merges changes, binds all targets in one pinned
 workspace tree, and checks every current snapshot before modifying anything.
 
 ```text
