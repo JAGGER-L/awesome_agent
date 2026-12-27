@@ -288,6 +288,10 @@ Checkpoint 与 Application table 分离，可以让第三方 saver layout 与产
 Turn 记录则提供 join。Checkpoint 缺失或损坏时，Awesome 绝不会杜撰 continuation 状态；
 它会产生恢复错误/决定。
 
+出现 `checkpoint_cleanup_pending` 时，受影响的 Turn 已终止。请检查文件锁与磁盘空间，
+然后重启。Awesome 会保留无法解码的记录，在恢复可读后重试清理。读取 checkpoint 时
+出现可重试的 `state_unavailable` 会阻止激活。求助前请保留整个状态目录。
+
 ## Change Journal blob
 
 `<HOME>/state/change-journal/blobs/<first-two-hex>/<sha256>` 存储 diff、undo、redo 和 crash

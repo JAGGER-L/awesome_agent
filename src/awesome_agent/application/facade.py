@@ -45,6 +45,7 @@ from awesome_agent.application.middleware import (
     compose_middleware,
 )
 from awesome_agent.core.cancellation import finish_cancellation_safe
+from awesome_agent.storage.checkpoints import CheckpointUnavailable
 from awesome_agent.storage.compatibility import ApplicationStateUnavailable
 
 
@@ -397,6 +398,17 @@ class LocalApplication:
             return ApplicationResult.success(await call())
         except ApplicationFailure as failure:
             return ApplicationResult.failure(failure.error)
+        except CheckpointUnavailable:
+            return ApplicationResult.failure(
+                ProductError(
+                    code=ProductErrorCode.STATE_UNAVAILABLE,
+                    message=(
+                        "The checkpoint store is unavailable. Check disk space, "
+                        "permissions and file locks, then restart Awesome."
+                    ),
+                    retryable=True,
+                )
+            )
         except ApplicationStateUnavailable:
             return ApplicationResult.failure(
                 ProductError(

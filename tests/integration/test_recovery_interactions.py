@@ -3,12 +3,14 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import sqlite3
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from awesome_agent.agent import AgentState, new_agent_state
 from awesome_agent.application import composition
@@ -21,6 +23,7 @@ from awesome_agent.core.events import (
     EventType,
     InteractionRequiredPayload,
     InteractionResolvedPayload,
+    WarningPayload,
 )
 from awesome_agent.core.workspace import WorkspaceTrustService, resolve_workspace
 from awesome_agent.modeling import (
@@ -327,6 +330,123 @@ async def _store_checkpoint(
     }
     await saver.aput(checkpoint_config, checkpoint, {}, {})
     return turn, state
+
+
+@pytest.mark.asyncio
+async def test_local_checkpoint_read_failure_is_retained_and_does_not_hide_next_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home, workspace, [healthy, bad], states = await _seed_recovery_application(
+        tmp_path, tool_names=(None, "write_file")
+    )
+    graph = CompletingRecoveryGraph(states)
+    original = AsyncSqliteSaver.aget_tuple
+    delete = AsyncSqliteSaver.adelete_thread
+    attempts: list[str] = []
+
+    async def read_one(saver: AsyncSqliteSaver, config: RunnableConfig) -> Any:
+        if config.get("configurable", {}).get("thread_id") == bad.id:
+            raise ValueError("private-decode-detail")
+        return await original(saver, config)
+
+    async def delete_one(saver: AsyncSqliteSaver, thread_id: str) -> None:
+        attempts.append(thread_id)
+        if thread_id == bad.id:
+            raise RuntimeError("private-delete-detail")
+        await delete(saver, thread_id)
+
+    monkeypatch.setattr(AsyncSqliteSaver, "aget_tuple", read_one)
+    monkeypatch.setattr(AsyncSqliteSaver, "adelete_thread", delete_one)
+    for phase in ("unreadable", "terminal", "delete_failed", "cleaned", "settled"):
+        if phase == "delete_failed":
+            monkeypatch.setattr(AsyncSqliteSaver, "aget_tuple", original)
+        if phase == "cleaned":
+            monkeypatch.setattr(AsyncSqliteSaver, "adelete_thread", delete)
+        sink = CollectingEventSink()
+        application, backend, _ = await _restart_with_graph(
+            home, workspace, graph, sink, monkeypatch
+        )
+        try:
+            [required] = _recovery_events(sink)
+            assert required.turn_id == healthy.id
+            [record] = (await backend._conversation.read_thread(bad.thread_id)).turns
+            assert record.status is TurnStatus.FAILED
+            assert record.error_code == "checkpoint_corrupt"
+            assert record.assistant_entry_id is None
+            saver = cast(AsyncSqliteSaver, backend._saver)
+            raw = await original(
+                saver, {"configurable": {"thread_id": bad.id, "checkpoint_ns": ""}}
+            )
+            retained = phase not in {"cleaned", "settled"}
+            assert (raw is not None) is retained
+            warnings = [
+                e.payload
+                for e in sink.events
+                if isinstance(e.payload, WarningPayload)
+                and e.payload.code == "checkpoint_cleanup_pending"
+            ]
+            assert bool(warnings) is retained
+            assert "private-" not in repr(sink.events)
+            assert not graph.calls
+        finally:
+            await application.shutdown()
+    assert attempts == [bad.id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        sqlite3.OperationalError("locked"),
+        OSError("unavailable"),
+        ValueError("no connection"),
+    ],
+)
+async def test_unavailable_checkpoint_store_blocks_activation_without_losing_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("write_file",)
+    )
+    graph = CompletingRecoveryGraph(states)
+    sink = CollectingEventSink()
+    monkeypatch.setattr(composition, "compile_agent_graph", lambda saver: graph)
+    application = await composition.compose_local_application(
+        home=home,
+        workspace=workspace,
+        event_sink=sink,
+        environ={"DEEPSEEK_API_KEY": "test-key"},
+        gateway_factory=lambda provider, model: cast(Any, object()),
+    )
+    backend = cast(composition._LocalApplicationBackend, application._backend)
+
+    async def unavailable(*args: object, **kwargs: object) -> Any:
+        raise failure
+
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(AsyncSqliteSaver, "aget_tuple", unavailable)
+            reply = await application.initialize()
+            assert not reply.ok and reply.error is not None
+            assert (
+                reply.error.code.value == "state_unavailable" and reply.error.retryable
+            )
+            assert "checkpoint" in reply.error.message.lower()
+            assert backend._runtime is None
+            assert not _recovery_events(sink)
+        assert (await application.initialize()).ok
+        [required] = _recovery_events(sink)
+        assert required.turn_id == turn.id
+        [record] = (await backend._conversation.read_thread(turn.thread_id)).turns
+        assert record.status is TurnStatus.IN_PROGRESS
+        assert backend._checkpoints is not None
+        assert await backend._checkpoints.exists(turn.id)
+        assert not graph.calls
+    finally:
+        await application.shutdown()
 
 
 async def _seed_recovery_application(

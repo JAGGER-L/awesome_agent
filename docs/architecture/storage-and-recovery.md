@@ -384,7 +384,15 @@ The coordinator classifies an unfinished Turn:
   Abort/Retry with Abort first;
 - missing, corrupt, inconsistent, or unrecoverable state: mark failed with a
   stable diagnostic;
-- checkpoint belonging to an already-terminal Turn: remove stale checkpoint.
+- readable checkpoint belonging to an already-terminal Turn: remove the stale checkpoint.
+
+A saver decode error is isolated only after an independent read succeeds.
+An unreadable checkpoint for an unfinished Turn leads to `checkpoint_corrupt`.
+The original bytes are retained. A terminal record is never replayed.
+`checkpoint_cleanup_pending` warns that cleanup could not finish and will
+be checked on restart. Database I/O errors or a failed control read block
+activation with retryable `state_unavailable`. Check disk space, permissions
+and file locks, then restart. Do not delete the state directory.
 
 Retry is never implied by opening a Thread. Replaying an uncertain file
 mutation, shell, MCP, or Web call could duplicate a side effect, so the choice

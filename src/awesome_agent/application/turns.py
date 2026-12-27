@@ -49,11 +49,16 @@ from awesome_agent.core.cancellation import (
     finish_cancellation_safe,
 )
 from awesome_agent.core.citations import Citation, CitationAllocator
-from awesome_agent.core.events import EventEmitter
+from awesome_agent.core.events import EventEmitter, WarningPayload
 from awesome_agent.core.tools import ToolErrorCode, ToolResult, ToolStatus
 from awesome_agent.core.tools.registry import ToolReplaySafety
 from awesome_agent.modeling import ModelUsage
-from awesome_agent.storage.checkpoints import CheckpointCorrupt, TurnCheckpointStore
+from awesome_agent.storage.checkpoints import (
+    CheckpointCleanupPending,
+    CheckpointCorrupt,
+    CheckpointUnreadable,
+    TurnCheckpointStore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +121,7 @@ class RecoveryStatus(StrEnum):
     RESUMABLE = "resumable"
     FAILED = "failed"
     CLEANED = "cleaned"
+    CLEANUP_PENDING = "cleanup_pending"
     INTERACTION_REQUIRED = "interaction_required"
 
 
@@ -598,7 +604,32 @@ class TurnCoordinator:
             usage=facts.usage,
             context_manifest=facts.context_manifest,
         )
-        await self._cleanup_turn(turn.id)
+        await self._cleanup_committed_turn(turn.id)
+
+    async def _warn_checkpoint_cleanup(self, turn_id: str) -> None:
+        logger.warning("A terminal checkpoint was retained for later cleanup.")
+        try:
+            await self._emitter.emit(
+                WarningPayload(
+                    code="checkpoint_cleanup_pending",
+                    message=(
+                        f"Checkpoint retained for terminal Turn {turn_id}. "
+                        "Cleanup will be retried on restart. No replay is needed."
+                    ),
+                )
+            )
+        except Exception:
+            logger.warning("Could not deliver the checkpoint cleanup warning.")
+
+    async def _clean_terminal_checkpoint(self, turn_id: str) -> RecoveryStatus | None:
+        try:
+            if not await self._checkpoints.exists(turn_id):
+                return None
+            await self._checkpoints.delete(turn_id)
+        except (CheckpointUnreadable, CheckpointCleanupPending):
+            await self._warn_checkpoint_cleanup(turn_id)
+            return RecoveryStatus.CLEANUP_PENDING
+        return RecoveryStatus.CLEANED
 
     async def reconcile_startup(self) -> tuple[RecoveryResult, ...]:
         await self._reconcile_changes()
@@ -606,28 +637,16 @@ class TurnCoordinator:
         for thread in await self._conversation.list_threads(self._workspace_key):
             view = await self._conversation.read_thread(thread.id)
             for turn in view.turns:
-                checkpoint_exists = await self._checkpoints.exists(turn.id)
                 if turn.status is not TurnStatus.IN_PROGRESS:
-                    if checkpoint_exists:
-                        await self._checkpoints.delete(turn.id)
+                    cleanup = await self._clean_terminal_checkpoint(turn.id)
+                    if cleanup is not None:
                         results.append(
                             RecoveryResult(
                                 thread_id=thread.id,
                                 turn_id=turn.id,
-                                status=RecoveryStatus.CLEANED,
+                                status=cleanup,
                             )
                         )
-                    continue
-                if not checkpoint_exists:
-                    await self._fail_recovery(turn, "checkpoint_missing")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_missing",
-                        )
-                    )
                     continue
                 try:
                     state = await self._checkpoints.latest_state(turn.id)
@@ -1152,6 +1171,8 @@ class TurnCoordinator:
     ) -> None:
         try:
             await self._cleanup_turn(turn_id, seal=seal)
+        except CheckpointCleanupPending:
+            await self._warn_checkpoint_cleanup(turn_id)
         except (Exception, asyncio.CancelledError):
             logger.warning(
                 "Turn cleanup failed after durable terminal state committed.",

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Protocol
 
 from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver, CheckpointTuple
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from awesome_agent.agent import AgentState, validate_agent_state
@@ -48,6 +48,18 @@ class CheckpointCorrupt(RuntimeError):
     pass
 
 
+class CheckpointUnreadable(CheckpointCorrupt):
+    """The saver could not decode a specific row. Keep the original bytes."""
+
+
+class CheckpointUnavailable(RuntimeError):
+    """The store cannot be accessed reliably. Do not infer any Turn status."""
+
+
+class CheckpointCleanupPending(RuntimeError):
+    """Terminal state is durable, but the checkpoint has not been removed."""
+
+
 class TurnCheckpointStore(Protocol):
     async def exists(self, turn_id: str) -> bool: ...
     async def latest_state(self, turn_id: str) -> AgentState | None: ...
@@ -57,12 +69,28 @@ class TurnCheckpointStore(Protocol):
 class LangGraphCheckpointStore:
     def __init__(self, saver: BaseCheckpointSaver[str]) -> None:
         self._saver = saver
+        self._unreadable: set[str] = set()
+
+    async def _read(self, turn_id: str) -> CheckpointTuple | None:
+        try:
+            checkpoint = await self._saver.aget_tuple(_config(turn_id))
+        except (ValueError, TypeError, KeyError, EOFError, NotImplementedError):
+            # A disconnected SQLite driver can also raise ValueError. Only
+            # isolate decoding errors when a separate read still works.
+            if not await self.health():
+                raise CheckpointUnavailable from None
+            self._unreadable.add(turn_id)
+            raise CheckpointUnreadable(turn_id) from None
+        except Exception:
+            raise CheckpointUnavailable from None
+        self._unreadable.discard(turn_id)
+        return checkpoint
 
     async def exists(self, turn_id: str) -> bool:
-        return await self._saver.aget_tuple(_config(turn_id)) is not None
+        return await self._read(turn_id) is not None
 
     async def latest_state(self, turn_id: str) -> AgentState | None:
-        checkpoint = await self._saver.aget_tuple(_config(turn_id))
+        checkpoint = await self._read(turn_id)
         if checkpoint is None:
             return None
         try:
@@ -86,7 +114,14 @@ class LangGraphCheckpointStore:
             raise CheckpointCorrupt(turn_id) from error
 
     async def delete(self, turn_id: str) -> None:
-        await self._saver.adelete_thread(turn_id)
+        if turn_id in self._unreadable:
+            raise CheckpointCleanupPending(turn_id)
+        try:
+            await self._saver.adelete_thread(turn_id)
+        except Exception:
+            if not await self.health():
+                raise CheckpointUnavailable from None
+            raise CheckpointCleanupPending(turn_id) from None
 
     async def health(self) -> bool:
         try:

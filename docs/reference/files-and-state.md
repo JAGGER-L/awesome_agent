@@ -348,6 +348,12 @@ layout from the product's schema, while the Turn record provides the join. A
 missing or corrupt checkpoint never causes Awesome to invent continuation
 state; it produces a recovery error/decision.
 
+If you see `checkpoint_cleanup_pending`, the affected Turn is already terminal.
+Restart after checking file locks and available storage. Awesome retains
+undecodable records and retries cleanup when readable. A retryable
+`state_unavailable` during checkpoint reads blocks activation. Preserve the
+entire state directory when seeking help.
+
 ## Change Journal blobs
 
 `<HOME>/state/change-journal/blobs/<first-two-hex>/<sha256>` stores

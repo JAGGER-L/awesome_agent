@@ -329,7 +329,13 @@ Coordinator 会对未完成 Turn 分类：
 - 不确定的文件修改、`execute`、MCP 或 Web 边界：要求显式 Abort/Retry，并把 Abort 放在
   首位；
 - 缺失、损坏、不一致或不可恢复状态：以稳定诊断标记失败；
-- 属于已终态 Turn 的 checkpoint：移除残留 checkpoint。
+- 属于已终态 Turn 的可读 checkpoint：移除残留 checkpoint。
+
+只有独立读取成功后，才将 saver 的解码异常隔离到单条记录。未完成 Turn 的
+checkpoint 无法解码时，该轮以 `checkpoint_corrupt` 失败，保留原始数据。
+已终态的轮次不会重放。`checkpoint_cleanup_pending` 提醒清理未完成，重启时会再检查。
+数据库 I/O 出错或独立读取失败时会阻止激活，返回可重试的 `state_unavailable`。
+请检查磁盘空间、访问权限和文件锁，随后重启。不要删除状态目录。
 
 打开 Thread 并不隐含 Retry。重放不确定的文件修改、shell、MCP 或 Web 调用可能复制副作用，
 因此选择必须绑定到该 Thread 和 Turn，并显式作出。
