@@ -176,7 +176,10 @@ typed state-reset confirmation
   -> continue to workspace trust
 ```
 
-如果全新初始化失败，Storage 会恢复原目录。Reset 会移除 trust、conversation、checkpoint
+默认选中 Exit。新库初始化或格式校验失败时，Storage 会恢复原目录。
+新库校验成功后即为正式状态。清理失败时，`state_cleanup_pending` 警告会标出旧目录名。
+残留可能不完整，Awesome 不会把它覆盖回新库，也不会按通配符清理其他目录。
+Reset 会移除 trust、conversation、checkpoint
 和 Change Journal 历史；它保留 `state` 外的所有路径。
 
 原子替换描述的是规范文件系统 namespace，而不是撤销不配合协议的 OS handle。在 Windows

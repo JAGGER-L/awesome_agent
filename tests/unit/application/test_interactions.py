@@ -91,8 +91,8 @@ def test_state_reset_choices_are_explicit_and_can_be_validated_without_resolving
     )
 
     assert [choice.label for choice in pending.choices] == [
-        "Reset local state and continue",
         "Exit",
+        "Reset local state and continue",
     ]
     assert coordinator.allows(pending.id, InteractionDecision.RESET_STATE) is True
     assert coordinator.allows(pending.id, InteractionDecision.TRUST) is False

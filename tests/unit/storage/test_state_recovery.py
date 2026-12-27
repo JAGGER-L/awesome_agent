@@ -186,6 +186,41 @@ def test_reset_restores_original_state_when_fresh_initialization_fails(
     assert not list(paths.home.glob(".state-reset-*"))
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_cleanup_failure_never_restores_retired_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, partial: bool
+) -> None:
+    paths = _build_home(tmp_path)
+    lease = StateLease.acquire(paths.home, StateLeaseMode.EXCLUSIVE)
+    retired: list[Path] = []
+
+    def fail_cleanup(path: Path) -> None:
+        assert path.parent == paths.home and path.name.startswith(".state-reset-")
+        retired.append(path)
+        if partial:
+            (path / "checkpoints.db").unlink()
+        raise PermissionError("injected cleanup failure")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "awesome_agent.storage.state_recovery.shutil.rmtree", fail_cleanup
+            )
+            reset_local_state(lease)
+    finally:
+        lease.close()
+    assert len(retired) == 1
+    assert (retired[0] / "application.db").exists()
+    assert (retired[0] / "checkpoints.db").exists() is not partial
+    for _ in range(2):
+        assert (
+            inspect_application_state(paths.application_db).compatibility
+            is StateCompatibility.CURRENT
+        )
+        assert not paths.checkpoint_db.exists()
+        assert not paths.change_journal_dir.exists()
+
+
 def test_reset_rejects_symlinked_state_boundary(tmp_path: Path) -> None:
     paths = AwesomePaths.from_home(tmp_path / "home")
     target = tmp_path / "outside"

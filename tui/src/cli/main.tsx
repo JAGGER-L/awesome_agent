@@ -17,7 +17,10 @@ import { LocalCommandService } from "../commands/local.js";
 import { AppErrorBoundary } from "../components/AppErrorBoundary.js";
 import { FatalScreen } from "../components/FatalScreen.js";
 import { Picker } from "../components/Picker.js";
-import { StateResetPrompt } from "../components/StateResetPrompt.js";
+import {
+  StateResetPrompt,
+  stateResetDecision,
+} from "../components/StateResetPrompt.js";
 import { ThemeProvider } from "../components/theme.js";
 import { TrustPrompt } from "../components/TrustPrompt.js";
 import { UI_PREFERENCES_CURRENT } from "../contract-versions.js";
@@ -799,7 +802,7 @@ function RunningCliApplication({
         mode.kind === "state_reset" &&
         startup.kind === "state_reset_required"
       ) {
-        submitStartupStateReset(mode.selected === 0 ? "reset_state" : "deny");
+        submitStartupStateReset(stateResetDecision(mode.selected));
         return;
       }
       if (

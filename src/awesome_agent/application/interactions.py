@@ -84,11 +84,11 @@ def workspace_trust_choices() -> tuple[InteractionChoice, ...]:
 
 def state_reset_choices() -> tuple[InteractionChoice, ...]:
     return (
+        InteractionChoice(decision=InteractionDecision.DENY, label="Exit"),
         InteractionChoice(
             decision=InteractionDecision.RESET_STATE,
             label="Reset local state and continue",
         ),
-        InteractionChoice(decision=InteractionDecision.DENY, label="Exit"),
     )
 
 

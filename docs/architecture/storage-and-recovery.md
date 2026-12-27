@@ -201,7 +201,11 @@ typed state-reset confirmation
   -> continue to workspace trust
 ```
 
-If fresh initialization fails, Storage restores the original directory. Reset
+Exit is selected initially. A failed fresh initialization or schema check
+restores the original directory. Once the new database validates, it is
+authoritative. Cleanup failure emits `state_cleanup_pending` with the retired
+directory name. Its contents may be incomplete. Awesome never restores them
+over the new state or deletes other directories matching a pattern. Reset
 removes trust, conversations, checkpoints, and Change Journal history; it
 preserves every path outside `state`.
 

@@ -24,6 +24,7 @@ from awesome_agent.core.events import (
     EventType,
     InteractionRequiredPayload,
     InteractionResolvedPayload,
+    WarningPayload,
 )
 from awesome_agent.core.workspace import (
     TrustStatus,
@@ -445,8 +446,8 @@ async def test_older_state_requests_reset_without_mutation(
     assert isinstance(payload, InteractionRequiredPayload)
     assert payload.interaction_kind == "state_reset"
     assert [choice.label for choice in payload.choices] == [
-        "Reset local state and continue",
         "Exit",
+        "Reset local state and continue",
     ]
     assert _file_snapshot(state) == before_state
     assert config.read_bytes() == before_config
@@ -512,6 +513,59 @@ async def test_confirmed_reset_preserves_nonstate_data_and_continues_to_trust(
     assert config.read_bytes() == b"providers: {}\n"
     assert memory.read_bytes() == b"remember"
     _unwrap(await application.shutdown())
+
+
+@pytest.mark.asyncio
+async def test_committed_reset_reports_cleanup_and_reopens_without_another_reset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    database = home / "state" / "application.db"
+    database.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("PRAGMA user_version = 6")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+
+    def fail_cleanup(path: Path) -> None:
+        assert path.name.startswith(".state-reset-")
+        raise PermissionError("injected fault")
+
+    sink = CollectingEventSink()
+    for attempt in range(2):
+        application = await composition.compose_local_application(
+            home=home, workspace=workspace, event_sink=sink, environ={}
+        )
+        try:
+            pending = _unwrap(await application.initialize())
+            if attempt == 0:
+                assert pending.interaction_id is not None
+                with monkeypatch.context() as patch:
+                    patch.setattr(
+                        "awesome_agent.storage.state_recovery.shutil.rmtree",
+                        fail_cleanup,
+                    )
+                    reset = _unwrap(
+                        await application.respond_interaction(
+                            pending.interaction_id, "reset_state"
+                        )
+                    )
+                assert reset.accepted
+                pending = _unwrap(await application.initialize())
+            assert pending.status is InitializeStatus.TRUST_REQUIRED
+        finally:
+            _unwrap(await application.shutdown())
+    retired = list(home.glob(".state-reset-*"))
+    assert len(retired) == 1
+    warnings = [
+        event.payload
+        for event in sink.events
+        if isinstance(event.payload, WarningPayload)
+    ]
+    assert len(warnings) == 1
+    assert warnings[0].code == "state_cleanup_pending"
+    assert retired[0].name in warnings[0].message
+    assert str(home) not in warnings[0].message
 
 
 @pytest.mark.asyncio

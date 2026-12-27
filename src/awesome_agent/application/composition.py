@@ -178,6 +178,7 @@ from awesome_agent.core.events import (
     InteractionChoicePayload,
     InteractionRequiredPayload,
     InteractionResolvedPayload,
+    WarningPayload,
 )
 from awesome_agent.core.resource_lock import (
     ResourceLockTimeout,
@@ -1907,10 +1908,11 @@ class _LocalApplicationBackend:
             ) from error
 
         cancellation: asyncio.CancelledError | None = None
+        retired: Path | None = None
         try:
             preflight = await self._database.preflight()
             if preflight.compatibility is StateCompatibility.MIGRATION_UNAVAILABLE:
-                cancellation = await _finish_state_mutation(
+                retired, cancellation = await finish_cancellation_safe(
                     self._database.reset(exclusive)
                 )
             elif preflight.compatibility is StateCompatibility.MIGRATION_REQUIRED:
@@ -1995,6 +1997,20 @@ class _LocalApplicationBackend:
                 data={"state_directory": str(self._paths.state_dir.resolve())},
             ) from error
         self._state_lease = exclusive
+        if retired is not None:
+            logger.warning("State reset committed with incomplete cleanup.")
+            try:
+                await self._emitter.emit(
+                    WarningPayload(
+                        code="state_cleanup_pending",
+                        message=(
+                            f"Reset completed. Old data may remain in {retired.name} "
+                            "under Awesome home. Do not restore it as a backup."
+                        ),
+                    )
+                )
+            except Exception:
+                logger.warning("Could not deliver state cleanup warning.")
         if cancellation is not None:
             raise cancellation
 

@@ -938,11 +938,11 @@ def _payload(event_type: EventType) -> EventPayload:
             target="local state",
             capability=None,
             choices=(
+                InteractionChoicePayload(decision="deny", label="Exit"),
                 InteractionChoicePayload(
                     decision="reset_state",
                     label="Reset local state and continue",
                 ),
-                InteractionChoicePayload(decision="deny", label="Exit"),
             ),
         )
     if event_type is EventType.INTERACTION_RESOLVED:

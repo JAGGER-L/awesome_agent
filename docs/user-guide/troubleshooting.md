@@ -309,7 +309,12 @@ an uncertain call.
 Review the confirmation panel. **Reset local state and continue** removes local
 conversations, Workspace trust, checkpoints, and undo history. It preserves
 API keys, configuration, Skills, and Local or Cloud Memory settings. Choose
-Exit or press Escape to leave state unchanged.
+Exit (the default) or press Escape to leave state unchanged.
+
+A `state_cleanup_pending` warning means the reset succeeded but old private data
+may remain in the named directory under Awesome home. Keep it private and
+review it separately. Do not restore that directory as a complete backup or
+repeat the reset.
 
 If another Session uses the state, close it and retry. State created by a newer
 Awesome version requires an upgrade and is never reset by an older binary.

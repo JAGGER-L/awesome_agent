@@ -4,14 +4,18 @@ import { SelectionPanel } from "./interactions/index.js";
 import { useTheme } from "./theme.js";
 
 const resetOptions = [
+  { value: "deny", label: "Exit", selected: true, disabled: false },
   {
     value: "reset_state",
     label: "Reset local state and continue",
-    selected: true,
+    selected: false,
     disabled: false,
   },
-  { value: "deny", label: "Exit", selected: false, disabled: false },
 ] as const;
+
+export function stateResetDecision(selected: number): "reset_state" | "deny" {
+  return resetOptions[selected]?.value ?? "deny";
+}
 
 export function StateResetPrompt({
   selected,
