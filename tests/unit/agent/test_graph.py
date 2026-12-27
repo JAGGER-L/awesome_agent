@@ -596,6 +596,8 @@ async def test_context_compression_preserves_executed_tool_tail_without_replay()
         _runtime(gateway, executor, compressor=compressor),
     )
 
+    # Four model streams, two tools and one attempted compression.
+    assert result["active_execution_seconds"] == pytest.approx(0.07)
     assert [request.call_id for request in executor.requests] == ["call_a", "call_b"]
     retried_messages = gateway.requests[2].messages
     assert [message.role for message in retried_messages[-2:]] == [

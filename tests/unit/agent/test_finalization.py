@@ -178,8 +178,11 @@ async def _run(
 async def test_answer_finalization_is_checkpointed_and_retry_usage_is_charged() -> None:
     finalizer = Finalizer()
 
-    result, snapshot, projector = await _run(finalizer)
+    times = iter([0.0, 2.0, 2.0, 6.0])
+    result, snapshot, projector = await _run(finalizer, monotonic=lambda: next(times))
 
+    assert result["active_execution_seconds"] == 6
+    assert snapshot.values["active_execution_seconds"] == 6
     [request] = finalizer.calls
     assert request.user_text == "current user text"
     assert request.final_answer == "final answer"

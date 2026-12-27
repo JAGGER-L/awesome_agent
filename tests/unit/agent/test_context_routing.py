@@ -301,7 +301,10 @@ async def test_unrecoverable_compression_never_retries_without_the_tool_tail() -
 
 
 @pytest.mark.asyncio
-async def test_automatic_compression_cannot_consume_reserved_final_model_call() -> None:
+@pytest.mark.parametrize("active_exhausted", [False, True])
+async def test_automatic_compression_cannot_consume_reserved_final_model_call(
+    active_exhausted: bool,
+) -> None:
     compressor = Compressor(
         AgentCompressionResult(
             completed=True,
@@ -323,19 +326,22 @@ async def test_automatic_compression_cannot_consume_reserved_final_model_call() 
         event_projector=cast(Any, projector),
         context_builder=builder,
         compressor=compressor,
-        budget=TurnBudget(model_calls=1),
+        budget=TurnBudget(model_calls=3 if active_exhausted else 1),
         monotonic=lambda: 1.0,
         context_token_estimator=estimate_messages,
     )
+    state = new_agent_state(
+        thread_id="thread_1",
+        turn_id="turn_1",
+        workspace_key="workspace_1",
+        provider="deepseek",
+        model="deepseek/deepseek-v4-flash",
+        thinking_enabled=False,
+    )
+    if active_exhausted:
+        state["active_execution_seconds"] = runtime.budget.active_execution_seconds
     result = await compile_agent_graph(InMemorySaver()).ainvoke(
-        new_agent_state(
-            thread_id="thread_1",
-            turn_id="turn_1",
-            workspace_key="workspace_1",
-            provider="deepseek",
-            model="deepseek/deepseek-v4-flash",
-            thinking_enabled=False,
-        ),
+        state,
         config={"configurable": {"thread_id": "turn_1"}},
         context=runtime,
     )

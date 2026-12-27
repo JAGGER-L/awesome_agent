@@ -4,6 +4,7 @@ import asyncio
 import json
 import sys
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -13,6 +14,9 @@ import pytest
 from pydantic import SecretStr
 
 import awesome_agent.core.resource_lock as resource_lock
+from awesome_agent.agent import AgentState
+from awesome_agent.agent.context import AgentCompressionResult, PreparedAgentContext
+from awesome_agent.application import composition
 from awesome_agent.application.command_results import (
     CommandApplicationInteraction,
     CommandError,
@@ -27,6 +31,7 @@ from awesome_agent.application.command_results import (
 )
 from awesome_agent.application.commands import CommandIntent, CommandName
 from awesome_agent.application.composition import compose_local_application
+from awesome_agent.application.context import ApplicationContextService
 from awesome_agent.application.contracts import (
     ApplicationResult,
     InitializeStatus,
@@ -1214,6 +1219,124 @@ async def test_full_access_resolution_event_failure_is_fail_closed_and_not_repla
     assert session.generation == original_generation + 1
     assert session.granted_capabilities == set()
     await application.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("decision", "wait", "expected"),
+    [
+        ("allow_once", 0, 9),
+        ("allow_once", 300, 9),
+        ("allow_once", 3600, 9),
+        ("deny", 300, 6),
+        ("cancel", 300, 6),
+    ],
+)
+async def test_active_clock_excludes_approval_and_counts_compression(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    decision: str,
+    wait: int,
+    expected: int,
+) -> None:
+    elapsed = 0.0
+    original_build = ApplicationContextService.build
+    original_prepared: list[PreparedAgentContext] = []
+
+    async def build(
+        service: ApplicationContextService, state: AgentState
+    ) -> PreparedAgentContext:
+        prepared = await original_build(service, state)
+        original_prepared.append(prepared)
+        return replace(prepared, compression_recommended=True)
+
+    async def compress(
+        service: ApplicationContextService,
+        state: AgentState,
+        *,
+        max_provider_retries: int,
+    ) -> AgentCompressionResult:
+        nonlocal elapsed
+        elapsed += 4
+        return AgentCompressionResult(
+            completed=True, attempted=True, prepared=original_prepared[-1]
+        )
+
+    class TimedGateway(ExecuteGateway):
+        async def stream(
+            self, selected: SelectedModel, request: ModelRequest
+        ) -> AsyncIterator[GatewayEvent]:
+            nonlocal elapsed
+            if not self.calls:
+                elapsed += 2
+            async for item in super().stream(selected, request):
+                yield item
+
+    class TimedSink(CollectingEventSink):
+        async def emit(self, event: EventEnvelope) -> None:
+            nonlocal elapsed
+            if event.event_type is EventType.TOOL_COMPLETED:
+                elapsed += 3
+            await super().emit(event)
+
+    monkeypatch.setattr(composition, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(ApplicationContextService, "build", build)
+    monkeypatch.setattr(ApplicationContextService, "compress", compress)
+    home, workspace = tmp_path / "home", tmp_path / "workspace"
+    workspace.mkdir()
+    gateway = TimedGateway(
+        "deepseek", "deepseek/deepseek-v4-flash", f'"{sys.executable}" -c "print(1)"'
+    )
+    app = await compose_local_application(
+        home=home,
+        workspace=workspace,
+        event_sink=TimedSink(),
+        environ={"DEEPSEEK_API_KEY": "fixture"},
+        gateway_factory=lambda provider, model: cast(ModelGateway, gateway),
+    )
+    try:
+        initialized = _unwrap(await app.initialize())
+        assert initialized.interaction_id
+        _unwrap(await app.respond_interaction(initialized.interaction_id, "trust"))
+        created = _unwrap(
+            await app.execute_command(CommandIntent(name=CommandName.NEW))
+        )
+        assert isinstance(created, CommandResult) and isinstance(
+            created.payload, ThreadTransitionCommandPayload
+        )
+        thread_id = created.payload.transition.thread.view.thread.id
+        accepted = _unwrap(await app.submit_turn(thread_id, "run", "client_timing"))
+        pending = await _wait_for_interaction(app)
+        elapsed += wait
+        if decision == "cancel":
+            _unwrap(await app.cancel_operation(accepted.operation_id))
+        else:
+            assert _unwrap(await app.respond_interaction(pending, decision)).accepted
+        view = await _wait_for_thread(
+            app, thread_id, entries=1 if decision == "cancel" else 2
+        )
+        [turn] = view.turns
+        assert turn.usage.active_execution_seconds == expected
+        assert turn.usage.compressions == 1
+        if decision != "cancel":
+            assert view.entries[-1].content == "done"
+            assert gateway.requests[-1].tools
+        else:
+            assert turn.status.value == "cancelled"
+    finally:
+        _unwrap(await app.shutdown())
+    elapsed += 10000
+    reopened = await compose_local_application(
+        home=home, workspace=workspace, event_sink=TimedSink(), environ={}
+    )
+    try:
+        _unwrap(await reopened.initialize())
+        restored = _unwrap(
+            await reopened.read_thread(ThreadReadQuery(thread_id=thread_id))
+        ).view
+        assert restored.turns[0].usage == turn.usage
+    finally:
+        _unwrap(await reopened.shutdown())
 
 
 @pytest.mark.asyncio

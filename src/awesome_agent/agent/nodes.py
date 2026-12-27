@@ -90,7 +90,11 @@ async def compress_context(
     context = _context(runtime)
     updated = _copy(state)
     reason = updated["compression_reason"] or "automatic"
-    if updated["model_calls"] >= context.budget.model_calls - 1:
+    if (
+        updated["model_calls"] >= context.budget.model_calls - 1
+        or updated["active_execution_seconds"]
+        >= context.budget.active_execution_seconds
+    ):
         updated["compression_requested"] = False
         updated["compression_reason"] = None
         if reason == "context_length":
@@ -116,11 +120,15 @@ async def compress_context(
         max(0, context.budget.provider_retries - updated["provider_retries"]),
         max(0, context.budget.model_calls - updated["model_calls"] - 2),
     )
+    started = context.monotonic()
     result = await context.compressor.compress(
         updated,
         max_provider_retries=max_provider_retries,
     )
     if result.attempted:
+        updated = add_active_segment(
+            updated, started_at=started, ended_at=context.monotonic()
+        )
         updated = charge_compression(updated)
         updated = charge_model_attempt(
             updated,
@@ -427,6 +435,7 @@ async def finalize(
             remaining_provider_retries=max(0, remaining_retries),
             workspace_key=updated["workspace_key"],
         )
+        started = context.monotonic() if request.remaining_model_calls else None
         try:
             raw_result = await context.post_answer_finalizer.finalize(request)
             if type(raw_result) is not PostAnswerFinalizationResult:
@@ -461,6 +470,11 @@ async def finalize(
         else:
             updated["final_answer"] = result.final_answer
             if result.model_calls:
+                # Budget validation above excludes model work when no call was allowed.
+                assert started is not None
+                updated = add_active_segment(
+                    updated, started_at=started, ended_at=context.monotonic()
+                )
                 updated = charge_model_attempt(
                     updated,
                     provider_retries=result.usage.provider_retries,

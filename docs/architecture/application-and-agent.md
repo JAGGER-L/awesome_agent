@@ -252,10 +252,12 @@ does not claim those semantics today.
 | provider retries | 2 | 6 |
 | compressions | 2 | 10 |
 
-Active execution time is charged around model, tool, and compression segments;
-it is not wall-clock age while the user considers an approval. The last model
-capacity can be reserved with tools disabled so a bounded final response is
-still possible.
+Active time includes model and tool execution, attempted compression and optional
+post-answer model work, including retries. Each graph invocation pauses its
+budget clock while waiting for tool approval. Process and network timeouts
+use independent clocks. An interruption preserves the last checkpointed
+total. Recovery adds new segments without counting offline time.
+The last model call can be reserved with tools disabled for a bounded answer.
 
 Budget counters are checkpointed. Recovery validates them against the product
 Turn and rejects impossible or open message chains rather than restarting from

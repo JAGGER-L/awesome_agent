@@ -8,11 +8,28 @@ from awesome_agent.application.interactions import (
     InteractionCoordinator,
     InteractionDecision,
     InteractionKind,
+    TurnExecutionClock,
     full_access_confirmation_choices,
     recovery_decision_choices,
     state_reset_choices,
     tool_approval_choices,
 )
+
+
+def test_turn_clock_excludes_overlapping_waits_and_resumes_after_cancel() -> None:
+    now = 10.0
+    clock = TurnExecutionClock(lambda: now)
+    now += 2
+    with pytest.raises(asyncio.CancelledError), clock.approval_wait():
+        now += 10
+        with clock.approval_wait():
+            now += 20
+            assert clock() == 2
+        now += 30
+        raise asyncio.CancelledError
+    now += 3
+    assert clock() == 5
+    assert TurnExecutionClock(lambda: now)() == 0
 
 
 @pytest.mark.asyncio

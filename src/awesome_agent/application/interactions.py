@@ -1,10 +1,39 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from enum import StrEnum
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class TurnExecutionClock:
+    """Monotonic time for one active graph invocation, excluding approval waits."""
+
+    def __init__(self, monotonic: Callable[[], float]) -> None:
+        self._now = monotonic
+        self._last = monotonic()
+        self._active = 0.0
+        self._waiting = 0
+
+    def __call__(self) -> float:
+        now = self._now()
+        if not self._waiting:
+            self._active += max(0.0, now - self._last)
+        self._last = now
+        return self._active
+
+    @contextmanager
+    def approval_wait(self) -> Iterator[None]:
+        self()
+        self._waiting += 1
+        try:
+            yield
+        finally:
+            self()
+            self._waiting -= 1
 
 
 class InteractionKind(StrEnum):

@@ -80,6 +80,7 @@ from awesome_agent.application.interactions import (
     InteractionDecision,
     InteractionKind,
     PendingInteraction,
+    TurnExecutionClock,
     recovery_decision_choices,
     state_reset_choices,
     tool_approval_choices,
@@ -2579,6 +2580,7 @@ class _LocalApplicationBackend:
                 runtime = self._require_runtime()
                 turn_id = turn.id
                 budgets = turn.budgets
+                active_clock = TurnExecutionClock(monotonic)
 
                 async def resolve_tool_interaction(
                     request: ToolApprovalRequest,
@@ -2619,7 +2621,8 @@ class _LocalApplicationBackend:
                     except BaseException:
                         self._interactions.discard(pending.id)
                         raise
-                    decision = await self._interactions.wait(pending.id)
+                    with active_clock.approval_wait():
+                        decision = await self._interactions.wait(pending.id)
                     return ToolApprovalDecision(decision.value)
 
                 async def tool_context(
@@ -2703,7 +2706,7 @@ class _LocalApplicationBackend:
                         active_execution_seconds=budgets.active_execution_seconds,
                         web_requests=budgets.web_requests,
                     ),
-                    monotonic=monotonic,
+                    monotonic=active_clock,
                     context_token_estimator=estimate_messages,
                     compressor=context_service,
                     current_user_text=await context_service.runtime_current_input(turn),
