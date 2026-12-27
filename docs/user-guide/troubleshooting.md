@@ -189,6 +189,15 @@ works. Run `/doctor` later for an on-demand validation.
 Deleting a local key does not revoke it at the Provider. Revoke compromised
 credentials in the Provider's own console.
 
+### The context budget is too small
+
+Check `budgets.total_context_tokens` in the file named in the startup message.
+Compare both files if the workspace also sets a limit. Use a total comfortably
+above 36,411, or remove the override to use the default 262,144. Restart after
+editing. At the exact minimum the budget passes validation, but even mandatory
+instructions may still exceed the available input. Keep unfinished Turns
+pending until the configuration is fixed.
+
 ### The effective budget is lower than configured
 
 The selected model context limit can cap the total context. A trusted Workspace

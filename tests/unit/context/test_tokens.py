@@ -34,6 +34,26 @@ def test_too_small_total_is_rejected() -> None:
         calculate_context_budget(OUTPUT_RESERVE_TOKENS, OUTPUT_RESERVE_TOKENS)
 
 
+@pytest.mark.parametrize("total", [1, 32768, 36407, 36408, 36409, 36410])
+@pytest.mark.parametrize("source", ["configured", "model"])
+def test_unusable_budget_identifies_allocation_and_minimum(
+    total: int, source: str
+) -> None:
+    with pytest.raises(ValueError, match="positive input") as caught:
+        calculate_context_budget(
+            total if source == "configured" else 262144,
+            total if source == "model" else 262144,
+        )
+    message = str(caught.value)
+    assert str(total) in message and "36411" in message and "threshold" in message
+
+
+def test_smallest_usable_budget_has_positive_threshold() -> None:
+    budget = calculate_context_budget(36411, 262144)
+    assert budget.effective_input_limit == 2
+    assert budget.compression_threshold == 1
+
+
 def test_estimator_is_deterministic_conservative_and_monotonic() -> None:
     prose = "hello world"
     non_ascii = "你好世界"

@@ -149,7 +149,7 @@ ownership and backup guidance.
 | `provider_retries` | 2 | 0–6 | Additional attempts shared across generation, compression and distillation in one Turn |
 | `compressions` | 2 | 0–10 | Context compression passes in one Turn |
 | `active_execution_seconds` | 1,800 | 1–21,600 | Active foreground execution time for one Turn |
-| `total_context_tokens` | 262,144 | any positive integer | Requested total context budget before the model profile and input allocation reduce it |
+| `total_context_tokens` | 262,144 | positive integer, subject to the allocation check below | Requested total context budget before the model profile and input allocation reduce it |
 | `web_requests` | 8 | 0–8 | Maximum Web requests reserved for one Turn; a workspace may only lower it |
 
 A budget is a circuit breaker, not a target. A Turn may finish far below it.
@@ -160,6 +160,14 @@ retries do not make non-idempotent tools repeat. Each retry also counts toward
 SDK clients perform no internal retries. Checking a model credential is a
 separate single request with a default 10-second timeout and up to 5 seconds
 for client cleanup.
+
+For current models, the merged total must be at least 36,411 to leave
+positive input and a positive compression threshold. The output reserve is
+up to 32,768 and the safety reserve is 10% rounded down. At the minimum only
+two input tokens remain. Actual tasks need additional room for instructions,
+tools and user input. If the check fails, Awesome keeps diagnostics available
+and blocks model tasks, including `/compact`, `/retry` and recovery Retry.
+The original configuration stays unchanged.
 
 ### `web`
 

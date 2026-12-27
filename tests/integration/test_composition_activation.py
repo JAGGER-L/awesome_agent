@@ -21,6 +21,8 @@ from awesome_agent.application.command_results import (
     CommandError,
     CommandOutcome,
     CommandResult,
+    DoctorCommandPayload,
+    StatusCommandPayload,
     ToolCatalogCommandPayload,
     WebStatusCommandPayload,
 )
@@ -1235,6 +1237,108 @@ async def test_cancelled_skill_discovery_is_reused_and_drained(
             second.cancel()
         if shutdown is None or not shutdown.done():
             await application.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user", "project", "valid"),
+    [
+        (1, None, False),
+        (32768, None, False),
+        (36407, None, False),
+        (36408, None, False),
+        (36409, None, False),
+        (36410, None, False),
+        (36411, None, True),
+        (262144, None, True),
+        (262144, 36410, False),
+        (36409, 36411, False),
+    ],
+)
+async def test_context_budget_preflight_keeps_diagnostics_without_starting_a_turn(
+    tmp_path: Path, user: int, project: int | None, valid: bool
+) -> None:
+    application, backend = await _trusted_application(tmp_path)
+    path = backend._paths.config_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "providers:\n  default_model: deepseek/deepseek-v4-flash\n"
+        f"budgets:\n  total_context_tokens: {user}\n",
+        encoding="utf-8",
+    )
+    if project is not None:
+        workspace_config = backend._paths.workspace_config_file(tmp_path / "workspace")
+        workspace_config.parent.mkdir(exist_ok=True)
+        workspace_config.write_text(
+            f"version: 1\nbudgets:\n  total_context_tokens: {project}\n",
+            encoding="utf-8",
+        )
+    attempts: list[str] = []
+
+    def forbid_model(provider: str, model: str) -> Any:
+        attempts.append(model)
+        raise AssertionError("unexpected model request")
+
+    backend._injected_gateway_factory = forbid_model
+    try:
+        initialized = await application.initialize()
+        assert initialized.ok
+        assert (
+            await application.execute_command(CommandIntent(name=CommandName.NEW))
+        ).ok
+        state = (await application.get_state()).value
+        assert state and state.configuration_valid is valid
+        thread_id = state.current_thread_id
+        assert thread_id is not None
+        runtime = backend._runtime
+        assert runtime
+        total = min(user, project or user)
+        assert runtime.application_config.budgets.total_context_tokens == total
+        if valid:
+            assert not state.configuration_diagnostics
+            return
+        [detail] = state.configuration_diagnostics
+        source = "workspace" if project is not None and project < user else "user"
+        assert source in detail and str(total) in detail and "36411" in detail
+        assert "budgets.total_context_tokens" in detail and "config.yaml" in detail
+        assert "output" in detail and "safety" in detail
+        assert str(tmp_path) not in detail
+        invalid = await application.submit_turn(thread_id, "hello", "client_tiny")
+        assert (
+            not invalid.ok
+            and invalid.error
+            and invalid.error.code is ProductErrorCode.CONFIGURATION_INVALID
+        )
+        assert invalid.error.message == detail
+        for command in (CommandName.COMPACT, CommandName.RETRY):
+            result = await application.execute_command(CommandIntent(name=command))
+            assert isinstance(result.value, CommandError)
+            assert (
+                result.value.code == "configuration_invalid"
+                and result.value.message == detail
+            )
+        status = (
+            await application.execute_command(CommandIntent(name=CommandName.STATUS))
+        ).value
+        assert isinstance(status, CommandResult) and isinstance(
+            status.payload, StatusCommandPayload
+        )
+        assert not status.payload.snapshot.configuration_valid
+        assert status.payload.snapshot.configuration_diagnostic_count == 1
+        doctor = (
+            await application.execute_command(CommandIntent(name=CommandName.DOCTOR))
+        ).value
+        assert isinstance(doctor, CommandResult) and isinstance(
+            doctor.payload, DoctorCommandPayload
+        )
+        assert any(
+            check.status == "error" and check.detail == detail
+            for check in doctor.payload.checks
+        )
+        assert not (await backend._conversation.read_thread(thread_id)).turns
+        assert not attempts
+    finally:
+        await application.shutdown()
 
 
 @pytest.mark.asyncio

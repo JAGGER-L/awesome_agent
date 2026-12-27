@@ -130,6 +130,7 @@ def test_workspace_runtime_is_one_immutable_service_graph_snapshot() -> None:
         "change_operations",
         "workspace_branch",
         "workspace_instruction_snapshot",
+        "context_budget_diagnostic",
         "web_available",
         "web_diagnostic_code",
         "resources",

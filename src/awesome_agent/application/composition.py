@@ -136,6 +136,7 @@ from awesome_agent.config import (
 from awesome_agent.config.model_transaction import ProviderModelTransactionJournal
 from awesome_agent.context import (
     CODING_AGENT_PRODUCT_INSTRUCTIONS,
+    ContextBudgetTooSmall,
     ContextBuilder,
     ContextManifestItem,
     ContextSourceKind,
@@ -247,6 +248,7 @@ from awesome_agent.modeling import (
     MODEL_CATALOG,
     GatewayFactory,
     ModelCatalog,
+    ModelCatalogError,
     ModelIdentitySnapshot,
     ProviderId,
 )
@@ -539,10 +541,20 @@ class WorkspaceRuntime:
     change_evidence: ChangeEvidence
     change_operations: ChangeOperations
     workspace_branch: str | None
-    workspace_instruction_snapshot: WorkspaceInstructionSnapshot
+    workspace_instruction_snapshot: WorkspaceInstructionSnapshot | None
+    context_budget_diagnostic: str | None
     web_available: bool
     web_diagnostic_code: str | None
     resources: RuntimeResources
+
+    @property
+    def configuration_diagnostics(self) -> tuple[str, ...]:
+        notes = (
+            (self.context_budget_diagnostic,) if self.context_budget_diagnostic else ()
+        )
+        if self.mem0_session.enabled and self.mem0_session.diagnostic is not None:
+            return (*notes, self.mem0_session.diagnostic.code)
+        return notes
 
 
 class _LocalApplicationBackend:
@@ -953,7 +965,8 @@ class _LocalApplicationBackend:
                 self._interactions.pending.id if self._interactions.pending else None
             ),
             permission_mode=self._permission_session.mode,
-            configuration_valid=True,
+            configuration_valid=runtime is None
+            or runtime.context_budget_diagnostic is None,
             secret_status=sources.secret_status,
             provider_credentials=sources.provider_credentials,
             memory_status={
@@ -979,18 +992,13 @@ class _LocalApplicationBackend:
                 for status in (runtime.mcp.statuses() if runtime is not None else ())
             ),
             usage=usage.model_dump(mode="json"),
-            configuration_diagnostics=(
-                (mem0_session.diagnostic.code,)
-                if (
-                    mem0_session is not None
-                    and mem0_session.diagnostic is not None
-                    and mem0_session.enabled
-                )
-                else ()
-            ),
+            configuration_diagnostics=runtime.configuration_diagnostics
+            if runtime
+            else (),
             workspace_instruction_diagnostic=(
                 runtime.workspace_instruction_snapshot.diagnostic
                 if runtime is not None
+                and runtime.workspace_instruction_snapshot is not None
                 else None
             ),
         )
@@ -1176,6 +1184,11 @@ class _LocalApplicationBackend:
         try:
             await self._require_runtime_consistent(runtime)
             thread = (await runtime.conversation.read_thread(thread_id)).thread
+            if runtime.context_budget_diagnostic:
+                raise _application_failure(
+                    ProductErrorCode.CONFIGURATION_INVALID,
+                    runtime.context_budget_diagnostic,
+                )
             config = self._turn_config(thread, runtime=runtime)
             self._require_provider_configured(config.provider, runtime=runtime)
             return await runtime.turns.submit_turn(
@@ -1492,6 +1505,11 @@ class _LocalApplicationBackend:
         runtime: WorkspaceRuntime,
     ) -> InteractionResult:
         if decision is InteractionDecision.RETRY:
+            if runtime.context_budget_diagnostic:
+                raise _application_failure(
+                    ProductErrorCode.CONFIGURATION_INVALID,
+                    runtime.context_budget_diagnostic,
+                )
             return await self._retry_recovery(pending, runtime=runtime)
         if decision is not InteractionDecision.ABORT:
             return InteractionResult(accepted=False, status="rejected")
@@ -2393,18 +2411,35 @@ class _LocalApplicationBackend:
                         model_transactions=(self._repositories.run_write_transaction),
                         clock=self._clock,
                     )
-                except ProviderConfigurationRecoveryRequired as error:
+                except ProviderConfigurationRecoveryRequired as recovery_error:
                     raise _application_failure(
                         ProductErrorCode.RECOVERY_REQUIRED,
                         "Provider configuration recovery could not be completed.",
                         retryable=False,
                         data={"state_directory": str(self._paths.state_dir.resolve())},
-                    ) from error
+                    ) from recovery_error
                 sources = self._load_sources(workspace_trusted=True)
                 application_config = resolve_application_config(sources)
             else:
                 sources, application_config = configuration
             model_catalog = MODEL_CATALOG
+            context_model_limit = min(
+                profile.context_limit
+                for descriptor in model_catalog.providers
+                for profile in descriptor.models
+            )
+            context_budget_diagnostic: str | None = None
+            context_budget = None
+            total = application_config.budgets.total_context_tokens
+            try:
+                context_budget = calculate_context_budget(total, context_model_limit)
+            except ContextBudgetTooSmall as exc:
+                source = _context_budget_source(sources, total, context_model_limit)
+                context_budget_diagnostic = (
+                    f"Check budgets.total_context_tokens in {source}. "
+                    f"{exc} Leave room for instructions and tools, then restart."
+                )
+
             base_gateway_factory = self._injected_gateway_factory
             if base_gateway_factory is None:
                 base_gateway_factory = await runtime_resources.enter_async_context(
@@ -2540,20 +2575,13 @@ class _LocalApplicationBackend:
                 candidate_mcp.aclose,
             )
 
-            context_model_limit = min(
-                profile.context_limit
-                for descriptor in model_catalog.providers
-                for profile in descriptor.models
-            )
-            context_budget = calculate_context_budget(
-                application_config.budgets.total_context_tokens,
-                context_model_limit,
-            )
-            workspace_instruction_snapshot = load_workspace_instructions(
-                workspace_root=self._workspace.canonical_path,
-                workspace_trusted=True,
-                effective_input_limit=context_budget.effective_input_limit,
-            )
+            workspace_instruction_snapshot: WorkspaceInstructionSnapshot | None = None
+            if context_budget:
+                workspace_instruction_snapshot = load_workspace_instructions(
+                    workspace_root=self._workspace.canonical_path,
+                    workspace_trusted=True,
+                    effective_input_limit=context_budget.effective_input_limit,
+                )
             context_service = ApplicationContextService(
                 conversation=self._conversation,
                 workspace=self._workspace,
@@ -2562,8 +2590,12 @@ class _LocalApplicationBackend:
                 configured_total_tokens=application_config.budgets.total_context_tokens,
                 model_context_limit=context_model_limit,
                 product_instructions=CODING_AGENT_PRODUCT_INSTRUCTIONS,
-                workspace_instructions=(workspace_instruction_snapshot.content or ""),
-                workspace_instruction_source_id=workspace_instruction_snapshot.source_id,
+                workspace_instructions=(workspace_instruction_snapshot.content or "")
+                if workspace_instruction_snapshot
+                else "",
+                workspace_instruction_source_id=workspace_instruction_snapshot.source_id
+                if workspace_instruction_snapshot
+                else "AGENTS.md",
                 model_identity=lambda turn: ModelIdentitySnapshot.from_models(
                     configured_model=turn.model,
                     effective_model=turn.model,
@@ -2859,10 +2891,13 @@ class _LocalApplicationBackend:
                 ),
                 provider_doctor=provider_configuration.doctor,
                 configuration_ready=configuration_ready,
+                configuration_diagnostic=context_budget_diagnostic,
                 sqlite_ready=self._database.quick_check,
                 checkpoints_ready=checkpoints.health,
                 workspace_instruction_diagnostic=lambda: (
-                    self._require_runtime().workspace_instruction_snapshot.diagnostic
+                    workspace_instruction_snapshot.diagnostic
+                    if workspace_instruction_snapshot
+                    else None
                 ),
             )
             change_commands = ChangeCommandService(
@@ -2900,17 +2935,26 @@ class _LocalApplicationBackend:
                 journal=journal,
                 change_scope=change_scope,
             )
+
+            async def unavailable_budget(intent: CommandIntent) -> CommandOutcome:
+                assert context_budget_diagnostic is not None
+                return error("configuration_invalid", context_budget_diagnostic)
+
             command_dispatcher = CommandDispatcher(
                 {
                     CommandName.NEW: commands.new,
                     CommandName.RENAME: commands.rename,
                     CommandName.RESUME: commands.resume,
                     CommandName.FORK: commands.fork,
-                    CommandName.RETRY: commands.retry,
+                    CommandName.RETRY: unavailable_budget
+                    if context_budget_diagnostic
+                    else commands.retry,
                     CommandName.SEARCH: self._search_command,
                     CommandName.EXPORT: thread_export.export,
                     CommandName.CONTEXT: self._context_command,
-                    CommandName.COMPACT: self._compact_command,
+                    CommandName.COMPACT: unavailable_budget
+                    if context_budget_diagnostic
+                    else self._compact_command,
                     CommandName.AUTH: provider_configuration.auth_command,
                     CommandName.MODEL: self._model_command,
                     CommandName.THINKING: commands.thinking,
@@ -2961,6 +3005,7 @@ class _LocalApplicationBackend:
                 change_operations=change_operations,
                 workspace_branch=workspace_branch,
                 workspace_instruction_snapshot=workspace_instruction_snapshot,
+                context_budget_diagnostic=context_budget_diagnostic,
                 web_available=web_available,
                 web_diagnostic_code=web_diagnostic_code,
                 resources=runtime_resources,
@@ -3406,7 +3451,6 @@ class _LocalApplicationBackend:
             return None
         view = await runtime.conversation.read_thread(thread_id)
         thread = view.thread
-        config = self._turn_config(thread, runtime=runtime)
         candidates = await runtime.conversation.match_thread_prefix(
             self._workspace.key,
             prefix=thread_display_id(thread.id),
@@ -3414,11 +3458,26 @@ class _LocalApplicationBackend:
         )
         statuses = runtime.mcp.statuses()
         model_identity = self._model_identity(thread, runtime=runtime)
+        # Status can describe a configured selection before its key is available.
         if model_identity is None:
-            return None
+            model = (
+                thread.current_model
+                or runtime.application_config.providers.default_model
+            )
+            if model is None:
+                return None
+            try:
+                runtime.model_catalog.profile(model)
+            except ModelCatalogError:
+                return None
+            model_identity = ModelIdentitySnapshot.from_models(
+                configured_model=model, effective_model=model
+            )
+        model = model_identity.effective_model
+        provider = runtime.model_catalog.provider_for_model(model).id
         credential = (
             runtime.sources.provider_credentials.deepseek
-            if config.provider == "deepseek"
+            if provider == "deepseek"
             else runtime.sources.provider_credentials.kimi
         )
         return StatusSnapshot(
@@ -3433,7 +3492,7 @@ class _LocalApplicationBackend:
             model_identity=model_identity,
             model_status=(
                 "configured"
-                if self._provider_is_configured(config.provider, runtime=runtime)
+                if self._provider_is_configured(provider, runtime=runtime)
                 else "not_configured"
             ),
             thinking_enabled=thread.thinking_enabled,
@@ -3450,13 +3509,8 @@ class _LocalApplicationBackend:
                 "active" if self._operations.active_operation_id else "idle"
             ),
             operation_id=self._operations.active_operation_id,
-            configuration_valid=True,
-            configuration_diagnostic_count=(
-                1
-                if runtime.mem0_session.diagnostic is not None
-                and runtime.mem0_session.enabled
-                else 0
-            ),
+            configuration_valid=runtime.context_budget_diagnostic is None,
+            configuration_diagnostic_count=len(runtime.configuration_diagnostics),
             permission_mode=self._permission_session.mode,
             credential_source=credential.selected_source,
             credential_source_available=credential.source_available,
@@ -3466,7 +3520,10 @@ class _LocalApplicationBackend:
                     thread_id
                 )
             ),
-            context_budget_tokens=config.budgets.total_context_tokens,
+            context_budget_tokens=min(
+                runtime.application_config.budgets.total_context_tokens,
+                runtime.model_catalog.profile(model).context_limit,
+            ),
             changed_file_count=await runtime.change_evidence.latest_file_count(
                 thread_id
             ),
@@ -3682,6 +3739,22 @@ def _mcp_configs(config: ApplicationConfig) -> tuple[McpServerConfig, ...]:
         for item in config.workspace_mcp_servers
     )
     return (*user, *workspace)
+
+
+def _context_budget_source(
+    sources: LoadedConfigSources, total: int, model_limit: int
+) -> str:
+    if model_limit < total:
+        return "the model profile (choose a larger context model)"
+    files = []
+    if sources.user.budgets.total_context_tokens == total:
+        files.append("user config.yaml")
+    if (
+        sources.workspace is not None
+        and sources.workspace.budgets.total_context_tokens == total
+    ):
+        files.append("workspace .awesome/config.yaml")
+    return " and ".join(files)
 
 
 def _application_failure(

@@ -198,8 +198,8 @@
     {
       "english_source": "docs/reference/configuration.md",
       "chinese_source": "docs/reference/configuration.zh-CN.md",
-      "english_sha256": "a00caf474f8ba37be0bd1a080d6381a01251615d16595020eb2437ba421aa124",
-      "chinese_sha256": "5278c6e0eaf541ebc3a84038294c1f9a1c15e36a4b601ee22f6ac47a99ce7f3b"
+      "english_sha256": "e791e7cbb06438fd753d2400aee379859210543b877ee6031808c880fcf79ab9",
+      "chinese_sha256": "64770f6d3df34530fc50abb7e6ab287f1c19a148c5925809846405f07a15092f"
     },
     {
       "english_source": "docs/reference/files-and-state.md",
@@ -264,8 +264,8 @@
     {
       "english_source": "docs/user-guide/troubleshooting.md",
       "chinese_source": "docs/user-guide/troubleshooting.zh-CN.md",
-      "english_sha256": "2ffd39337cb85fa744c73df565b5270b208bde1d8f0cb56c18d7cc352c9f67a8",
-      "chinese_sha256": "58f7d975084b931cc5ddd629c37f737b8a9f4e6731046739b160a50a0efcc8d1"
+      "english_sha256": "2144dac3cd29bffb23778203225463341ed3d2da1ff6758098b8c68b7ee1db8f",
+      "chinese_sha256": "83b5e447d9256e0ca369e0063ea9d276095802dc47e3a1e0e5a58403f7c8e1a7"
     },
     {
       "english_source": "site/content/index.mdx",

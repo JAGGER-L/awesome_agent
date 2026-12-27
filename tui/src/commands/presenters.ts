@@ -304,6 +304,15 @@ export function presentCommandPayload(
         },
         { label: "Model", value: snapshot.model_identity.effective_model },
         { label: "Credentials", value: statusCredential(snapshot) },
+        ...(snapshot.configuration_valid
+          ? []
+          : [
+              {
+                label: "Configuration",
+                value: "Invalid · check /doctor",
+                status: "danger" as const,
+              },
+            ]),
         { label: "Permissions", value: humanize(snapshot.permission_mode) },
         {
           label: "Context",

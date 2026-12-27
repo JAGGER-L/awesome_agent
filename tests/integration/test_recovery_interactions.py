@@ -770,6 +770,54 @@ async def test_web_reservation_survives_lagging_checkpoint_and_two_restarts(
             await application.shutdown()
 
 
+@pytest.mark.asyncio
+async def test_invalid_live_budget_rejects_retry_without_discarding_checkpoint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("write_file",)
+    )
+    graph = CompletingRecoveryGraph(states)
+    for total in (36410, 262144):
+        (home / "config.yaml").write_text(
+            f"version: 2\nbudgets:\n  total_context_tokens: {total}\n", encoding="utf-8"
+        )
+        sink = CollectingEventSink()
+        app, backend, _ = await _restart_with_graph(
+            home, workspace, graph, sink, monkeypatch
+        )
+        try:
+            [required] = _recovery_events(sink)
+            assert required.turn_id == turn.id
+            if total == 36410:
+                denied = await app.respond_interaction(
+                    required.payload.interaction_id, "retry"
+                )
+                assert (
+                    denied.error
+                    and denied.error.code is ProductErrorCode.CONFIGURATION_INVALID
+                )
+                assert backend._checkpoints and await backend._checkpoints.exists(
+                    turn.id
+                )
+                current = (await app.get_state()).value
+                assert (
+                    current
+                    and current.pending_interaction_id
+                    == required.payload.interaction_id
+                )
+            else:
+                assert (
+                    await app.respond_interaction(
+                        required.payload.interaction_id, "abort"
+                    )
+                ).ok
+            assert not graph.calls
+        finally:
+            await app.shutdown()
+
+
 async def _interrupt_change(
     home: Path, workspace: Path, turn: Turn, state: AgentState, phase: str
 ) -> str:

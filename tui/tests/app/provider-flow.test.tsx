@@ -25,6 +25,34 @@ async function eventually(assertion: () => void): Promise<void> {
 }
 
 describe("Provider setup flow", () => {
+  it("shows the invalid budget before offering to configure a provider", () => {
+    const application = applicationState(false);
+    const store = createSurfaceStore();
+    store.dispatch({
+      type: "hydrate.application",
+      application: {
+        ...application,
+        configuration_valid: false,
+        configuration_diagnostics: [
+          "workspace budgets.total_context_tokens 36409. Use at least 36411.",
+        ],
+      },
+    });
+    const view = render(
+      <App
+        store={store}
+        reportFatal={() => undefined}
+        width={80}
+        providerSetupRequired
+      />,
+    );
+    expect(view.lastFrame()).toContain("budgets.total_context_tokens");
+    expect(view.lastFrame()).toContain("36411");
+    expect(view.lastFrame()).not.toContain(
+      "Choose a model Provider to get started.",
+    );
+    view.unmount();
+  });
   it("uses the catalog credential association to decide whether setup is required", () => {
     const application = applicationState(false);
     const [deepseekProvider] = application.model_catalog.providers;

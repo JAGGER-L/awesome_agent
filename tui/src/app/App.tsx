@@ -32,6 +32,7 @@ import { Composer } from "../components/Composer.js";
 import { InteractionPrompt } from "../components/InteractionPrompt.js";
 import { Picker } from "../components/Picker.js";
 import { PendingInputList } from "../components/PendingInputList.js";
+import { visibleControls } from "../layout/literal.js";
 import { ProviderSetupNotice } from "../components/ProviderSetupNotice.js";
 import { SecretInput } from "../components/SecretInput.js";
 import { StatusLine } from "../components/StatusLine.js";
@@ -188,7 +189,15 @@ export function App({
       }
     : undefined;
   const application = state.application;
+  const configurationError =
+    application?.configuration_valid === false
+      ? visibleControls(
+          application.configuration_diagnostics[0] ??
+            "Invalid configuration. Check /doctor.",
+        )
+      : undefined;
   const providerSetupVisible =
+    !configurationError &&
     providerSetupRequired &&
     (application?.model_catalog.providers.every(
       (provider) =>
@@ -819,6 +828,9 @@ export function App({
   const noticeSurface = exiting ? null : (
     <>
       {ui.notice ? <Text>{ui.notice}</Text> : null}
+      {configurationError && ui.mode.kind !== "secret" ? (
+        <Text>{configurationError}</Text>
+      ) : null}
       {providerSetupVisible && ui.mode.kind !== "secret" ? (
         <ProviderSetupNotice />
       ) : null}

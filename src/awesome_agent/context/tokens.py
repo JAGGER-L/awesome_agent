@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from math import floor
+from math import ceil, floor
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +11,19 @@ from awesome_agent.modeling import ModelMessage, ToolDefinition
 OUTPUT_RESERVE_TOKENS = 32_768
 SAFETY_RESERVE_FRACTION = 0.10
 COMPRESSION_THRESHOLD_FRACTION = 0.80
+
+
+class ContextBudgetTooSmall(ValueError):
+    """The effective total cannot support both input and automatic compression."""
+
+
+def _minimum_context_total() -> int:
+    # Solve total = output + floor(total * safety) + minimum input.
+    base = OUTPUT_RESERVE_TOKENS + ceil(1 / COMPRESSION_THRESHOLD_FRACTION)
+    total = base
+    while (required := base + floor(total * SAFETY_RESERVE_FRACTION)) > total:
+        total = required
+    return total
 
 
 class ContextBudget(BaseModel):
@@ -33,14 +46,19 @@ def calculate_context_budget(
     output_reserve = min(OUTPUT_RESERVE_TOKENS, effective_total)
     safety_reserve = floor(effective_total * SAFETY_RESERVE_FRACTION)
     effective_input = effective_total - output_reserve - safety_reserve
-    if effective_input <= 0:
-        raise ValueError("context budget must leave positive input capacity")
+    threshold = floor(effective_input * COMPRESSION_THRESHOLD_FRACTION)
+    if threshold <= 0:
+        raise ContextBudgetTooSmall(
+            f"A total of {effective_total} reserves {output_reserve} for output "
+            f"and {safety_reserve} for safety. A positive input capacity and "
+            f"compression threshold require at least {_minimum_context_total()} tokens."
+        )
     return ContextBudget(
         effective_total=effective_total,
         output_reserve=output_reserve,
         safety_reserve=safety_reserve,
         effective_input_limit=effective_input,
-        compression_threshold=floor(effective_input * COMPRESSION_THRESHOLD_FRACTION),
+        compression_threshold=threshold,
     )
 
 

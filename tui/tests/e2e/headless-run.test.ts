@@ -94,6 +94,21 @@ describe("headless CLI through the real private Core", () => {
       }),
     };
 
+    if (scenario === "ok" && format === "text") {
+      const settings = join(home, "config.yaml");
+      const base = `version: 2\nproviders:\n  default_model: ${model}\n`;
+      await writeFile(
+        settings,
+        `${base}budgets:\n  total_context_tokens: 36409\n`,
+        "utf8",
+      );
+      await expect(runCli(dependencies)).resolves.toBe(1);
+      expect(stdout).toEqual([]);
+      expect(stderr.join("")).toContain("budgets.total_context_tokens");
+      expect(stderr.join("")).toContain("36411");
+      stderr.length = 0;
+      await writeFile(settings, base, "utf8");
+    }
     if (scenario !== "ok") {
       await expect(runCli(dependencies)).resolves.toBe(1);
       expect(stdout).toEqual([]);
