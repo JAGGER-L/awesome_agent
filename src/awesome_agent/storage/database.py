@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from awesome_agent.storage.compatibility import (
@@ -243,6 +243,43 @@ def initialize_application_database(path: Path) -> None:
         )
     finally:
         connection.close()
+
+
+def is_fresh_application_database(path: Path) -> bool:
+    """Validate a reset candidate before discarding the retired directory.
+
+    Only a fresh database must match the exact bootstrap DDL and be empty.
+    Existing and migrated databases continue to use the compatibility preflight.
+    """
+    if path.is_symlink() or not path.is_file():
+        return False
+    catalog = "SELECT type, name, sql FROM sqlite_schema ORDER BY type, name"
+    with (
+        closing(sqlite3.connect(":memory:")) as reference,
+        closing(
+            sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+        ) as candidate,
+    ):
+        reference.executescript(_APPLICATION_SCHEMA)
+        expected = reference.execute(catalog).fetchall()
+        candidate.execute("BEGIN")
+        if candidate.execute("PRAGMA user_version").fetchone() != (
+            APPLICATION_SCHEMA_VERSION,
+        ):
+            return False
+        if candidate.execute(catalog).fetchmany(len(expected) + 1) != expected:
+            return False
+        # Names come only from the in-memory schema built from our own DDL.
+        for kind, name, _ in expected:
+            if (
+                kind == "table"
+                and candidate.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone()
+            ):
+                return False
+        check: tuple[object, ...] | None = candidate.execute(
+            "PRAGMA quick_check(1)"
+        ).fetchone()
+        return check == ("ok",)
 
 
 @contextmanager

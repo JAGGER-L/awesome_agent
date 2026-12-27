@@ -381,6 +381,11 @@ def test_state_recovery_docs_use_the_product_flow() -> None:
     assert "API keys" in troubleshooting
     assert "state/application.db" in files_and_state
     assert "state/checkpoints.db" in files_and_state
+    for language in ("", ".zh-CN"):
+        for topic in ("architecture/storage-and-recovery", "reference/files-and-state"):
+            page = (DOCS / f"{topic}{language}.md").read_text(encoding="utf-8")
+            assert "state_cleanup_pending" in page
+            assert "quick_check" in page
 
 
 def test_roadmap_separates_current_behavior_from_future_directions() -> None:

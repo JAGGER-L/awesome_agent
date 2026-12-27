@@ -349,9 +349,13 @@ Migration 前会独立重新打开并检查 backup。任一步骤失败都会回
 并保留 backup 供手动恢复。启动绝不会自动 restore 该 backup 或 reset 状态。更新、未知、损坏、
 不可读和锁定状态都会 fail closed。
 
-确认后，reset 会验证精确的 `<HOME>/state` 边界不是 symlink，将其重命名到同父 staging
-directory，初始化新的 `application.db`，然后移除 staging。初始化失败会恢复旧目录。清理失败
-也会尝试恢复并报告有界诊断。
+默认选中 **Exit**。明确确认重置后，Awesome 核对 `<HOME>/state` 的范围，拒绝符号链接，
+再把旧目录改名并保留在同一父目录中。提交替换前，系统核对新库的版本、表和索引，
+确认各表为空并通过 SQLite `quick_check`。新库初始化或校验失败时，Awesome 恢复原目录。
+如果原路径已被其他操作占用，系统会保留两个目录，诊断数据中会包含 `state_rollback_failed`。
+
+新库通过校验后即成为正式状态。若旧目录清理失败，`state_cleanup_pending` 警告会标出
+残留目录名。该目录可能只有部分数据且含有隐私信息。请妥善保管，切勿用它覆盖新状态。
 
 Reset 会移除：
 

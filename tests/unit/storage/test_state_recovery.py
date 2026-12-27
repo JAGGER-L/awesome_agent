@@ -12,6 +12,8 @@ from awesome_agent.storage.compatibility import (
     StateCompatibility,
     inspect_application_state,
 )
+from awesome_agent.storage.database import initialize_application_database
+from awesome_agent.storage.health import sqlite_database_health
 from awesome_agent.storage.state_lease import StateLease, StateLeaseMode
 from awesome_agent.storage.state_recovery import StateResetError, reset_local_state
 
@@ -184,6 +186,84 @@ def test_reset_restores_original_state_when_fresh_initialization_fails(
     assert raised.value.code == "fresh_state_initialization_failed"
     assert _inventory(paths.home) == before
     assert not list(paths.home.glob(".state-reset-*"))
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing", "wrong_version", "incomplete", "nonempty"]
+)
+def test_reset_requires_a_readable_healthy_replacement_before_retiring_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    paths = _build_home(tmp_path)
+    lease = StateLease.acquire(paths.home, StateLeaseMode.EXCLUSIVE)
+    before = _inventory(paths.home)
+
+    def initialize(path: Path) -> None:
+        if fault == "missing":
+            return
+        if fault == "wrong_version":
+            with closing(sqlite3.connect(path)) as connection:
+                connection.execute("PRAGMA user_version = 7")
+            return
+        initialize_application_database(path)
+        # These databases are readable and stamped with the right version.
+        # Neither is a valid empty replacement for the old state.
+        with closing(sqlite3.connect(path)) as connection:
+            if fault == "incomplete":
+                connection.execute("DROP TABLE mcp_enablements")
+            else:
+                connection.execute(
+                    "INSERT INTO trusted_workspaces VALUES ('sample', 'sample', 'now')"
+                )
+            connection.commit()
+        assert (
+            inspect_application_state(path).compatibility is StateCompatibility.CURRENT
+        )
+        assert sqlite_database_health(path) is True
+
+    monkeypatch.setattr(
+        "awesome_agent.storage.state_recovery.initialize_application_database",
+        initialize,
+    )
+    try:
+        with pytest.raises(StateResetError) as raised:
+            reset_local_state(lease)
+    finally:
+        lease.close()
+
+    assert raised.value.code == "fresh_state_initialization_failed"
+    assert isinstance(raised.value.__cause__, StateResetError)
+    assert raised.value.__cause__.code == "fresh_state_validation_failed"
+    assert _inventory(paths.home) == before
+    assert not list(paths.home.glob(".state-reset-*"))
+
+
+def test_reset_keeps_both_directories_when_original_slot_is_reoccupied(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = _build_home(tmp_path)
+    lease = StateLease.acquire(paths.home, StateLeaseMode.EXCLUSIVE)
+    before = _inventory(paths.state_dir)
+    rename = os.rename
+
+    def reoccupy(source: Path, destination: Path) -> None:
+        rename(source, destination)
+        if source == paths.state_dir:
+            paths.state_dir.mkdir()
+            (paths.state_dir / "marker").write_bytes(b"unrelated")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr("awesome_agent.storage.state_recovery.os.rename", reoccupy)
+            with pytest.raises(StateResetError) as raised:
+                reset_local_state(lease)
+    finally:
+        lease.close()
+
+    assert raised.value.code == "state_rollback_failed"
+    assert _inventory(paths.state_dir) == (("marker", b"unrelated"),)
+    (staged,) = paths.home.glob(".state-reset-*")
+    assert _inventory(staged) == before
 
 
 @pytest.mark.parametrize("partial", [False, True])

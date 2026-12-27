@@ -176,7 +176,12 @@ typed state-reset confirmation
   -> continue to workspace trust
 ```
 
-默认选中 Exit。新库初始化或格式校验失败时，Storage 会恢复原目录。
+默认选中 Exit。仅在重置时，Storage 在内存中用同一份建库语句创建空白参照库。
+在同一个只读事务中，系统核验新库版本，逐项比对表和索引，确认各表为空，
+并运行 SQLite `quick_check(1)`。存量库和迁移后的库沿用原有预检。
+新库初始化或校验失败时，若原路径仍空闲，Storage 会恢复原目录。
+原路径被其他操作占用时，系统会停止回滚并保留两个目录。
+
 新库校验成功后即为正式状态。清理失败时，`state_cleanup_pending` 警告会标出旧目录名。
 残留可能不完整，Awesome 不会把它覆盖回新库，也不会按通配符清理其他目录。
 Reset 会移除 trust、conversation、checkpoint

@@ -60,8 +60,8 @@
     {
       "english_source": "docs/architecture/storage-and-recovery.md",
       "chinese_source": "docs/architecture/storage-and-recovery.zh-CN.md",
-      "english_sha256": "29cb2c379d7a69b91d31ef6af3ef147d288386ce2c5735b4fc6dbb59464aeea3",
-      "chinese_sha256": "3d3a08f427765115b663069296a669aa0fd9017e885ce22ad3d25ea804cb597b"
+      "english_sha256": "453cf5208228d365e3f51b9c0bb7de24eefda197a5c0e2ca214b1cfee09f3896",
+      "chinese_sha256": "f32e15ada9646be7e4aa45bb8bcd8f3eb6e38154db7bd3f119992b9dc6b92559"
     },
     {
       "english_source": "docs/architecture/tools-and-changes.md",
@@ -204,8 +204,8 @@
     {
       "english_source": "docs/reference/files-and-state.md",
       "chinese_source": "docs/reference/files-and-state.zh-CN.md",
-      "english_sha256": "f79778290f2383cab725abada5983f5e7324dc96876f3854bb89fa66cf0df496",
-      "chinese_sha256": "ae90cddf936c1857809104377df0421e8b99f9ef8658be717f14046059b8e4e1"
+      "english_sha256": "bdad56b3bb747969883953b5d32cf8e3bbdf0d46f978b4db900a0338fc83ba42",
+      "chinese_sha256": "3f3527fb88cdb0ec9994e7e972bd6d6eeb0ca24b49edd91277cd2c23f0a3e2b3"
     },
     {
       "english_source": "docs/reference/permission-modes.md",

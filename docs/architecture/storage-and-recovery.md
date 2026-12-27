@@ -201,9 +201,16 @@ typed state-reset confirmation
   -> continue to workspace trust
 ```
 
-Exit is selected initially. A failed fresh initialization or schema check
-restores the original directory. Once the new database validates, it is
-authoritative. Cleanup failure emits `state_cleanup_pending` with the retired
+Exit is selected initially. During reset only, Storage compares the new
+database with a fresh in-memory copy of the bootstrap schema. It checks the
+version, tables and indexes, requires empty tables and runs SQLite
+`quick_check(1)` in the same read transaction. Existing and migrated databases
+keep their normal preflight. A failed initialization or validation restores the
+original directory if its old path remains free. A conflicting occupant blocks
+rollback and both directories are preserved.
+
+Once the new database validates, it is authoritative. Cleanup failure emits
+`state_cleanup_pending` with the retired
 directory name. Its contents may be incomplete. Awesome never restores them
 over the new state or deletes other directories matching a pattern. Reset
 removes trust, conversations, checkpoints, and Change Journal history; it

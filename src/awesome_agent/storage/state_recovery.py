@@ -5,11 +5,10 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from awesome_agent.storage.compatibility import (
-    StateCompatibility,
-    inspect_application_state,
+from awesome_agent.storage.database import (
+    initialize_application_database,
+    is_fresh_application_database,
 )
-from awesome_agent.storage.database import initialize_application_database
 from awesome_agent.storage.state_lease import StateLease, StateLeaseMode
 
 
@@ -70,10 +69,7 @@ def _initialize_fresh_state(state_dir: Path, application_db: Path) -> None:
     state_dir.mkdir(parents=False, exist_ok=False)
     try:
         initialize_application_database(application_db)
-        if (
-            inspect_application_state(application_db).compatibility
-            is not StateCompatibility.CURRENT
-        ):
+        if not is_fresh_application_database(application_db):
             raise StateResetError("fresh_state_validation_failed", state_dir)
     except Exception:
         if state_dir.exists():
