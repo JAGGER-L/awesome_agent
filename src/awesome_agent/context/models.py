@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from awesome_agent.core.skill_names import SKILL_NAME_PATTERN
 from awesome_agent.modeling import ModelMessage
 
 
@@ -43,7 +44,7 @@ class ContextSkillIdentity(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     source: Literal["bundled", "user", "workspace"]
     identity: str = Field(pattern=r"^skill-v1-sha256:[a-f0-9]{64}$")
     allowed_tools: tuple[str, ...] = Field(default=(), max_length=128)

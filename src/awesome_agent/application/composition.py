@@ -119,6 +119,7 @@ from awesome_agent.application.web_commands import (
 )
 from awesome_agent.config import (
     ApplicationConfig,
+    ConfigurationInvalid,
     LoadedConfigSources,
     ProviderCredentialTransactionJournal,
     SecretStatus,
@@ -3114,12 +3115,22 @@ class _LocalApplicationBackend:
             )
 
     def _load_sources(self, *, workspace_trusted: bool) -> LoadedConfigSources:
-        return load_config_sources(
-            paths=self._paths,
-            workspace=self._workspace.canonical_path,
-            workspace_trusted=workspace_trusted,
-            environ=self._environ,
-        )
+        try:
+            return load_config_sources(
+                paths=self._paths,
+                workspace=self._workspace.canonical_path,
+                workspace_trusted=workspace_trusted,
+                environ=self._environ,
+            )
+        except ConfigurationInvalid as error:
+            # Only the static field and syntax diagnostics are safe to display.
+            # Other loader failures can contain keys from untrusted documents.
+            if error.code != ProductErrorCode.CONFIGURATION_INVALID.value:
+                raise
+            raise _application_failure(
+                ProductErrorCode.CONFIGURATION_INVALID,
+                error.message,
+            ) from error
 
     async def _session_skill_catalog(
         self,

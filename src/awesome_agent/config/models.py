@@ -13,6 +13,7 @@ from awesome_agent.contract_versions import (
     UserConfigVersion,
     WorkspaceConfigVersion,
 )
+from awesome_agent.core.skill_names import is_skill_name
 from awesome_agent.modeling.catalog import MODEL_CATALOG, KimiRegion
 from awesome_agent.modeling.turns import ProviderId
 
@@ -164,7 +165,7 @@ class SkillConfig(BaseModel):
     def validate_disabled(cls, value: tuple[str, ...]) -> tuple[str, ...]:
         if len(value) != len(set(value)):
             raise ValueError("disabled skill names must be unique")
-        if any(_NAME_PATTERN.fullmatch(name) is None for name in value):
+        if any(not is_skill_name(name) for name in value):
             raise ValueError("disabled skill name is invalid")
         return value
 
@@ -178,7 +179,7 @@ class SkillSourceConfig(BaseModel):
     @field_validator("name")
     @classmethod
     def validate_name(cls, value: str) -> str:
-        if _NAME_PATTERN.fullmatch(value) is None:
+        if not is_skill_name(value):
             raise ValueError("skill name is invalid")
         return value
 

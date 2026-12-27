@@ -213,6 +213,7 @@ def test_stored_thinking_off_wins_when_thread_is_resumed() -> None:
         ("AWESOME_MODEL", "not-a-model"),
         ("AWESOME_THINKING", "maybe"),
         ("AWESOME_SKILL", "../escape"),
+        ("AWESOME_SKILL", "review_api"),
     ],
 )
 def test_documented_selection_environment_rejects_invalid_values(

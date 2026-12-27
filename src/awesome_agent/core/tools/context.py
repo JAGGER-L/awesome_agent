@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from awesome_agent.core.citations import CitationAllocator
 from awesome_agent.core.events import EventEmitter
+from awesome_agent.core.skill_names import is_skill_name
 from awesome_agent.core.tools.contracts import (
     ToolActivityWriter,
     ToolErrorCode,
@@ -170,13 +171,7 @@ class ToolExecutionContext:
             raise ValueError("direct tool execution forbids turn_id")
         if not isinstance(self.skill_mode, str):
             raise ValueError("skill_mode must be a string")
-        if (
-            re.fullmatch(
-                r"(?:auto|off|direct|[a-z][a-z0-9-]{0,63})",
-                self.skill_mode,
-            )
-            is None
-        ):
+        if not is_skill_name(self.skill_mode):
             raise ValueError("skill_mode is invalid")
         if not isinstance(self.resource_grants, tuple):
             raise ValueError("resource grants must be an immutable tuple")

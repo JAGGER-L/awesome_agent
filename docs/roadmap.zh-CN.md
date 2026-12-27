@@ -23,7 +23,8 @@ Awesome 目前提供：
 - 可见的 ChangeSet，以及 diff、undo、redo 和保守的崩溃恢复；
 - 彼此独立且可选的本地 Memory 与 Mem0 Cloud；
 - Bundled、User 和受信任 Workspace 三类 Skills，以及对 User 包执行安全的本地目录/ZIP
-  列出、安装、替换和移除；
+  列出、安装、替换和移除。[Skill 清单](extensions/skills.zh-CN.md#创建-skill)要求明确的文本类型
+  和唯一的字符串键，禁用名称与已安装包使用相同的语法。
 - 使用经过校验且绑定 generation 的 catalog 的 MCP stdio 服务器；
 - 通过同一 Registry、Policy 与 Executor 提供可选的结构化 Tavily Web Search 与 Fetch，
   并具有每 Turn 预算、Thread 范围的联网同意和可持久引用；
@@ -36,8 +37,6 @@ Awesome 目前提供：
 
 以下内容是当前版本已经存在的行为或契约缺口，不是未来功能，也不表示这些限制值得保留：
 
-- Skill frontmatter 仍会使用 `str()` 规范化多个标量值，并且配置允许被禁用名称包含 `_`，
-  而可发现 Skill 的名称不允许。参见 [Skills](extensions/skills.zh-CN.md#创建-skill)。
 - `/auth mem0` 会保存本地格式有效的输入，而不远程验证 Mem0 凭据；失败会在第一次
   云操作时出现。参见 [Memory 配置](extensions/memory.zh-CN.md#配置)。
 

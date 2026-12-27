@@ -207,15 +207,16 @@ identity than recall needs. Full behavior and policy are in
 ### `skills`
 
 `skills.disabled` is a unique list of names matching
-`[a-z][a-z0-9_-]{0,63}`. A disabled name applies across Workspace, User, and
+`[a-z][a-z0-9-]{0,63}`. A disabled name applies across Workspace, User, and
 Bundled sources. If both user and workspace documents disable Skills, the
 effective set is their union. See [Skills](../extensions/skills.md).
 
-There is a current grammar mismatch: configuration accepts `_`, but discoverable
-and selectable Skill names allow only lowercase letters, digits, and `-`. A
-disabled entry containing `_` is therefore valid configuration that cannot
-match any actual Skill. Use hyphenated names; aligning these validators is a
-runtime contract-hardening task.
+This is the same grammar used by discovery, installation, selection and
+removal. Use quoted strings for names such as `"yes"`. A previous
+`skills.disabled` entry containing `_` now stops configuration loading with
+`configuration_invalid`. Verify the intended name in `SKILL.md` and edit
+the affected user or workspace list before restarting. No name is rewritten
+automatically. MCP server IDs still allow underscores.
 
 ### `mcp_servers`
 

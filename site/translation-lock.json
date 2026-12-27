@@ -36,8 +36,8 @@
     {
       "english_source": "docs/architecture/context-model-and-extensions.md",
       "chinese_source": "docs/architecture/context-model-and-extensions.zh-CN.md",
-      "english_sha256": "331cec1ec3b2cf772364558b02a7f99382758b942563bce8013c13c1767c2430",
-      "chinese_sha256": "f747b321ad89cc28fcabc431fe6a2a8de7a78a911964ee62a0de9db8a74f2935"
+      "english_sha256": "6fe0292f1a21301b1bbb2b2a77476ce5e7caae5bdcb0f974fda7e7c58b401253",
+      "chinese_sha256": "4f8c2996a25ed3620cb31c11c2f6816e8fc8852702c161441cbf9f86f10f77f6"
     },
     {
       "english_source": "docs/architecture/protocol-and-tui.md",
@@ -150,8 +150,8 @@
     {
       "english_source": "docs/extensions/skills.md",
       "chinese_source": "docs/extensions/skills.zh-CN.md",
-      "english_sha256": "f99da45843044b00c5618d268677095e1eff6dc5004589c0f51a6ec19b6ea46a",
-      "chinese_sha256": "4cb7fe4abfef91d82de2321cd57e1fd9f1c3e31ca6eead0b0070fa881964bf6c"
+      "english_sha256": "1e0bb70297f032d041076a9efef26524c9602aa245e0417c0d19e610b32d7b5e",
+      "chinese_sha256": "9293cd7b94cff99314a72b15073ce7b35d90f88ad485a540b37c86c90adca42d"
     },
     {
       "english_source": "docs/getting-started/README.md",
@@ -198,8 +198,8 @@
     {
       "english_source": "docs/reference/configuration.md",
       "chinese_source": "docs/reference/configuration.zh-CN.md",
-      "english_sha256": "e791e7cbb06438fd753d2400aee379859210543b877ee6031808c880fcf79ab9",
-      "chinese_sha256": "64770f6d3df34530fc50abb7e6ab287f1c19a148c5925809846405f07a15092f"
+      "english_sha256": "7a72adec1b3df8263b874ea74092faac302f2cc50b100a18c994efefca02cfb1",
+      "chinese_sha256": "698363366b61e2369e5f579ed59d2910f95caea4507fc02a1a8d537656965afe"
     },
     {
       "english_source": "docs/reference/files-and-state.md",
@@ -222,8 +222,8 @@
     {
       "english_source": "docs/roadmap.md",
       "chinese_source": "docs/roadmap.zh-CN.md",
-      "english_sha256": "14cdab0ed58eae7552bc0733b31f3b8e49dc9de74502e5022f7dec511745c2b5",
-      "chinese_sha256": "77d1afe58509872eb37161d3cb9aac74262ec387072340d6da09376f46430fd9"
+      "english_sha256": "33ff09051ca241a6c98fd4489ab743e825066b38e17c469cb335037eabeb7aba",
+      "chinese_sha256": "25745b164a285d5a12d60c9061feb584d65eced84b014852245c2d435a32163e"
     },
     {
       "english_source": "docs/user-guide/README.md",

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -42,6 +41,7 @@ from awesome_agent.conversation.titles import (
     visible_graphemes,
 )
 from awesome_agent.core.citations import Citation
+from awesome_agent.core.skill_names import is_skill_name
 
 
 class ConversationService:
@@ -209,7 +209,7 @@ class ConversationService:
         return await self._store.materialize_retry(plan, preparation)
 
     async def set_skill_mode(self, thread_id: str, skill_mode: str) -> Thread:
-        if re.fullmatch(r"(?:auto|off|[a-z][a-z0-9-]{0,63})", skill_mode) is None:
+        if not is_skill_name(skill_mode):
             raise ValueError("Skill mode is invalid.")
         return await self._store.set_thread_skill_mode(
             thread_id,

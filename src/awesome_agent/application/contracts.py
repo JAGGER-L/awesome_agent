@@ -31,6 +31,7 @@ from awesome_agent.contract_versions import (
 )
 from awesome_agent.conversation.models import Thread, ThreadView
 from awesome_agent.core.changes import ChangeDelta
+from awesome_agent.core.skill_names import SKILL_NAME_PATTERN
 from awesome_agent.core.tools.permissions import PermissionMode
 from awesome_agent.modeling.catalog import ModelCatalog, ModelIdentitySnapshot
 
@@ -136,7 +137,7 @@ class ProviderCredentialSetResult(BaseModel):
 class SkillPackageSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     description: str = Field(min_length=1, max_length=500)
 
 
@@ -174,20 +175,20 @@ class SkillInstallRequest(BaseModel):
 class SkillInstallResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     status: Literal["installed", "replaced"]
 
 
 class SkillRemoveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
 
 
 class SkillRemoveResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     status: Literal["removed"]
 
 

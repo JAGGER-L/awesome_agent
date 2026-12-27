@@ -39,6 +39,83 @@ def _skill_with_metadata(root: Path, name: str, metadata: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "description: 7",
+        "description: true",
+        "description: null",
+        "description: valid\nallowed-tools: [read_file, true]",
+        "description: valid\nallowed-tools: [null]",
+        "description: valid\nlicense: 12",
+        "description: valid\ncompatibility: no",
+        "description: valid\nlicense: null",
+        "description: valid\nmetadata: {2: key}",
+        "description: valid\ndescription: another",
+        "description: valid\nmetadata: {id: first, id: second}",
+    ],
+)
+@pytest.mark.parametrize("scope", ["user", "workspace"])
+def test_ambiguous_manifests_are_inactive_without_exposing_a_shadowed_copy(
+    tmp_path: Path,
+    extra: str,
+    scope: str,
+) -> None:
+    bundled = tmp_path / "bundled"
+    _skill(bundled, "review", "fallback")
+    user = tmp_path / "user"
+    workspace = tmp_path / "project" / ".agents" / "skills"
+    root = user if scope == "user" else workspace
+    path = root / "review" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    data = f"---\nname: review\n{extra}\n---\nprivate body"
+    path.write_text(data, encoding="utf-8")
+    catalog = discover_skills(
+        bundled_root=bundled,
+        user_root=user,
+        workspace_root=workspace,
+        workspace_trusted=True,
+    )
+    assert not catalog.descriptors() and not catalog.identity_snapshots()
+    [diagnostic] = catalog.diagnostics()
+    assert diagnostic.code == "invalid_skill" and diagnostic.name == "review"
+    assert "SKILL.md" in diagnostic.message and "private body" not in diagnostic.message
+    assert path.read_text(encoding="utf-8") == data
+
+
+def test_quoted_yaml_and_json_metadata_keep_exact_skill_identity(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "user"
+    path = root / "yes" / "SKILL.md"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '---\nname: "yes"\ndescription: "123"\nlicense: "false"\n'
+        'compatibility: "null"\nallowed-tools: ["on", read_file]\n'
+        "metadata: {rev: 1, enabled: true}\n---\nbody",
+        encoding="utf-8",
+    )
+    catalog = discover_skills(
+        bundled_root=None, user_root=root, workspace_root=None, workspace_trusted=False
+    )
+    descriptor = catalog.resolve("yes")
+    assert descriptor.description == "123" and descriptor.license == "false"
+    assert descriptor.compatibility == "null" and descriptor.metadata == {
+        "rev": 1,
+        "enabled": True,
+    }
+    assert catalog.identity_snapshot("yes").allowed_tools == ("on", "read_file")
+    hidden = discover_skills(
+        bundled_root=None,
+        user_root=root,
+        workspace_root=None,
+        workspace_trusted=False,
+        disabled={"yes"},
+    )
+    assert not hidden.identity_snapshots()
+    assert hidden.diagnostics()[0].code == "disabled"
+
+
 def test_discovery_uses_precedence_disable_and_trust(tmp_path: Path) -> None:
     bundled = tmp_path / "bundled"
     user = tmp_path / "user"

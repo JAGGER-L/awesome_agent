@@ -181,13 +181,14 @@ Awesome 通常会在首次启用 cloud Memory 时创建 `mem0_user_id`。它刻�
 
 ### `skills`
 
-`skills.disabled` 是一个唯一名称列表，每个名称匹配 `[a-z][a-z0-9_-]{0,63}`。禁用名称
+`skills.disabled` 是一个唯一名称列表，每个名称匹配 `[a-z][a-z0-9-]{0,63}`。禁用名称
 适用于 Workspace、User 和 Bundled 来源。如果 User 与 Workspace 文档都禁用了 Skills，
 有效集合是二者的并集。见 [Skills](../extensions/skills.zh-CN.md)。
 
-当前存在一处语法不匹配：配置接受 `_`，但可发现和可选择的 Skill 名称只允许小写字母、
-数字和 `-`。因此，包含 `_` 的禁用条目是有效配置，却无法匹配任何实际 Skill。请使用连字符
-名称；对齐这些 validator 是一项运行时契约加固任务。
+发现、安装、选择和移除均使用同一名称规则。像 `"yes"` 这样的名称需加引号。
+旧配置的 `skills.disabled` 项含 `_` 时会停止加载并返回 `configuration_invalid`。
+请先核对 `SKILL.md` 中的真实名称，再手动修正对应的用户或工作区列表并重启。
+系统不会自动改名。MCP 服务器 ID 仍允许下划线。
 
 ### `mcp_servers`
 

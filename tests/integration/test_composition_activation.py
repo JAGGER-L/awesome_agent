@@ -119,6 +119,32 @@ async def _trusted_application(
     return application, backend
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level", ["user", "workspace"])
+async def test_legacy_disabled_names_fail_closed_with_a_public_field_hint(
+    tmp_path: Path,
+    level: str,
+) -> None:
+    app, backend = await _trusted_application(tmp_path)
+    parent = tmp_path / ("home" if level == "user" else "workspace/.awesome")
+    parent.mkdir(exist_ok=True)
+    path = parent / "config.yaml"
+    source = "version: 1\nskills:\n  disabled: [private_name]\n"
+    path.write_text(source, encoding="utf-8")
+    try:
+        result = await app.initialize()
+        assert not result.ok and result.error is not None
+        assert result.error.code is ProductErrorCode.CONFIGURATION_INVALID
+        assert (
+            "skills.disabled" in result.error.message and level in result.error.message
+        )
+        assert "private_name" not in result.error.message
+        assert backend._runtime is None
+        assert path.read_text(encoding="utf-8") == source
+    finally:
+        await app.shutdown()
+
+
 def test_legacy_auto_snapshot_hides_skill_tools() -> None:
     legacy_manifest: tuple[dict[str, Any], ...] = (
         {
@@ -1107,16 +1133,22 @@ async def test_activation_passes_union_of_disabled_skills_to_discovery(
     home = tmp_path / "home"
     home.mkdir()
     (home / "config.yaml").write_text(
-        "skills:\n  disabled: [user_only, shared]\n",
+        "skills:\n  disabled: [user-only, shared]\n",
         encoding="utf-8",
     )
     workspace = tmp_path / "workspace"
     (workspace / ".awesome").mkdir(parents=True)
     (workspace / ".awesome" / "config.yaml").write_text(
-        "skills:\n  disabled: [workspace_only, shared]\n",
+        "skills:\n  disabled: [workspace-only, shared]\n",
         encoding="utf-8",
     )
     await _trust_workspaces(home, workspace)
+    for name in ("user-only", "workspace-only", "shared"):
+        package = AwesomePaths.from_home(home).skills_dir / name
+        package.mkdir(parents=True)
+        (package / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Hidden\n---\nBody", encoding="utf-8"
+        )
     discovered: list[set[str]] = []
 
     def capture_discovery(
@@ -1149,7 +1181,7 @@ async def test_activation_passes_union_of_disabled_skills_to_discovery(
     initialized = await application.initialize()
 
     assert initialized.ok is True
-    assert discovered == [{"user_only", "workspace_only", "shared"}]
+    assert discovered == [{"user-only", "workspace-only", "shared"}]
     backend = cast(composition._LocalApplicationBackend, application._backend)
     initial_catalog = backend._skill_catalog
     late_package = AwesomePaths.from_home(home).skills_dir / "late-skill"
@@ -1165,9 +1197,15 @@ async def test_activation_passes_union_of_disabled_skills_to_discovery(
 
     await backend._apply_web_configuration(backend._load_provider_configuration())
 
-    assert discovered == [{"user_only", "workspace_only", "shared"}]
+    assert discovered == [{"user-only", "workspace-only", "shared"}]
     assert backend._skill_catalog is initial_catalog
     assert initial_catalog is not None
+    assert {
+        item.name for item in initial_catalog.diagnostics() if item.code == "disabled"
+    } == discovered[0]
+    assert all(
+        item.name not in discovered[0] for item in initial_catalog.identity_snapshots()
+    )
     assert all(item.name != "late-skill" for item in initial_catalog.descriptors())
     await application.shutdown()
 

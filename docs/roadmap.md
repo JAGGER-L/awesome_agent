@@ -26,7 +26,9 @@ Awesome currently provides:
 - visible ChangeSets with diff, undo, redo, and conservative crash recovery;
 - independently optional local Memory and Mem0 Cloud;
 - bundled, user, and trusted Workspace Skills, plus safe local directory/ZIP
-  listing, installation, replacement, and removal for User packages;
+  listing, installation, replacement, and removal for User packages.
+  [Skills](extensions/skills.md#create-a-skill) require explicit text and
+  unique string keys. Disabled names use the same grammar as installed packages.
 - configured MCP stdio servers with validated, generation-bound catalogs;
 - opt-in structured Tavily Web Search and Fetch through the same Registry,
   Policy, and Executor, with per-Turn budgets, Thread-scoped network consent,
@@ -42,9 +44,6 @@ boundaries. The rest of this page discusses possible additions.
 These are implemented behaviors or contract gaps in the current release, not
 future features and not guarantees that the limitation is desirable:
 
-- Skill frontmatter still normalizes several scalar values with `str()`, and
-  configured disabled names permit `_` while discoverable Skill names do not.
-  See [Skills](extensions/skills.md#create-a-skill).
 - `/auth mem0` stores locally valid input without remotely verifying the Mem0
   credential; failure appears on the first cloud operation. See
   [Memory configuration](extensions/memory.md#configuration).

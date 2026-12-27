@@ -323,6 +323,19 @@ def _parse_yaml_document[DocumentT: BaseModel](
             document = transform(document)
         return model.model_validate(document)
     except ValidationError as error:
+        if any(
+            detail["loc"][:2] == ("skills", "disabled")
+            for detail in error.errors(
+                include_input=False, include_context=False, include_url=False
+            )
+        ):
+            raise ConfigurationInvalid(
+                "configuration_invalid",
+                f"{source_label}: skills.disabled must list unique Skill names. "
+                "Use a lowercase ASCII letter followed by up to 63 lowercase "
+                "letters, digits or hyphens. Quote YAML words such as 'yes'. "
+                "Check the actual package name before changing an underscore.",
+            ) from error
         raise ConfigurationInvalid(
             "configuration_invalid",
             f"{source_label} contains an unknown or invalid value.",

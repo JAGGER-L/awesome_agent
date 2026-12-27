@@ -242,6 +242,13 @@ earlier descriptor and emits a diagnostic. Disabled names are excluded. Every
 effective descriptor receives a versioned identity derived from normalized
 metadata and the pinned `SKILL.md` fingerprint and content.
 
+The shared Skill name rule in `core/skill_names.py` also applies to disabled
+names, selection and frozen identity snapshots. The manifest loader rejects
+duplicate or non-string keys, and never coerces text fields or tool names.
+A higher-priority package with one of these type or key errors makes a
+lower-priority copy unavailable until the conflict is fixed. Diagnostics
+expose a static repair hint, without the offending values.
+
 Workspace Skills are more strictly handled because their path is controlled by
 the trusted project:
 

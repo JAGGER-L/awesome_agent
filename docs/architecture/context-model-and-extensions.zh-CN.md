@@ -203,6 +203,11 @@ Skills 提供有界的指令包。发现优先级依次为 bundled、user、work
 会遮蔽先前 descriptor，并产生诊断。禁用的名称会被排除。每个有效 descriptor 都会获得
 版本化 identity，由规范化 metadata、已固定的 `SKILL.md` fingerprint 与内容派生。
 
+禁用列表、选择和冻结身份快照共用 `core/skill_names.py` 的 Skill 名称规则。
+清单加载器拒绝重复键及非字符串键，文本字段和工具名不会被强制转换成字符串。
+高优先级包存在这类类型或键错误时，低优先级的同名副本暂不生效。
+诊断只给修复建议，不回显违规值。
+
 Workspace Skills 的路径由受信项目控制，因此处理更严格：
 
 ```text

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Mapping
 
 from awesome_agent.config.loader import LoadedConfigSources
@@ -16,9 +15,8 @@ from awesome_agent.config.models import (
     UserBudgetConfig,
     WebConfig,
 )
+from awesome_agent.core.skill_names import is_skill_name
 from awesome_agent.modeling import MODEL_CATALOG, ModelCatalogError, ProviderId
-
-_SKILL_MODE_PATTERN = re.compile(r"^(?:auto|off|[a-z][a-z0-9_-]{0,63})$")
 
 
 class ConfigurationResolutionError(ValueError):
@@ -210,7 +208,7 @@ def _select_skill_mode(
         candidate = thread.skill_mode
     if candidate is None:
         return "auto"
-    if _SKILL_MODE_PATTERN.fullmatch(candidate) is None:
+    if not is_skill_name(candidate):
         raise ConfigurationResolutionError(
             "configuration_invalid",
             "Skill mode is invalid.",
