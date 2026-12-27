@@ -114,8 +114,8 @@
     {
       "english_source": "docs/development/release.md",
       "chinese_source": "docs/development/release.zh-CN.md",
-      "english_sha256": "9429f41065ccbcbecd35e50252813478e10b01ab8573508327a8864c4cae0308",
-      "chinese_sha256": "c5843361aebed3bf115966775f12db4646fd21de1733157eea7effa9960cce29"
+      "english_sha256": "8349c9c761ad3c23c14adcffb4c18afe84b97a5c9ec84e635a2c91702505d817",
+      "chinese_sha256": "e22c21c973d42d5afd0fae48601b7c2cf845f2e517b455ea680106c4b69778d0"
     },
     {
       "english_source": "docs/development/setup.md",
@@ -162,8 +162,8 @@
     {
       "english_source": "docs/getting-started/installation.md",
       "chinese_source": "docs/getting-started/installation.zh-CN.md",
-      "english_sha256": "1f62cdc2f2103b74c4f098fc62ca8a2c60f67bce18d75bf06b405e8f53e3970f",
-      "chinese_sha256": "3c24af8aed32408da36265d62abf0c8f447ed9521430aa0e64031f1f31dfb26f"
+      "english_sha256": "ff5de4ede9e40c95987664754873a5926e68f0422c5800de69e848becf98f8f9",
+      "chinese_sha256": "07cb877fb1d69b6ff4d501199144891a8eaee9943deebfe99cc1e06ec5d83be2"
     },
     {
       "english_source": "docs/getting-started/quickstart.md",
@@ -186,8 +186,8 @@
     {
       "english_source": "docs/reference/cli.md",
       "chinese_source": "docs/reference/cli.zh-CN.md",
-      "english_sha256": "10336990b562bf2286aa305c2ba4f7d47d0eeebdfc8b90d3db5e0581a503b0c4",
-      "chinese_sha256": "b2ad66116656926ddae8133524883d1c2fab61f379fd7fd87a27584709c7b240"
+      "english_sha256": "e26e28abd23c33497c58758784e1787cb8a52d08e5775607d47842a0ecb5fa6a",
+      "chinese_sha256": "f6ee3029533a4028e093ae06b5ac6ed87876c5fa0f32637277ef7b84ab1ff566"
     },
     {
       "english_source": "docs/reference/commands.md",

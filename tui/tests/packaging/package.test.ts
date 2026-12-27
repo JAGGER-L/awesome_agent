@@ -59,6 +59,7 @@ describe("awesome package", () => {
       expect(files).toContain("README.md");
       expect(files).toContain("LICENSE");
       expect(files).toContain("dist/cli/index.js");
+      expect(files).toContain("dist/cli/install-probe.js");
       expect(files.some((path) => path.startsWith("src/"))).toBe(false);
       expect(files.some((path) => path.startsWith("tests/"))).toBe(false);
       expect(files.some((path) => path.includes("node_modules"))).toBe(false);

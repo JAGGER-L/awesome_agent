@@ -297,8 +297,9 @@ accepted unless `/quit` is recalled before execution.
 
 ## Terminal and process failures
 
-The CLI exits before startup when Node is older than 22. Interactive launches
-also require both terminal streams to be TTYs; `awesome run` does not. Loss of
+Core startup requires a stable Node.js release of at least 22.23.1.
+The CLI handles `--version` and `--help` before this check. Interactive launches
+also require TTY input and output. `awesome run` works with pipes. Loss of
 Core, malformed NDJSON, protocol or version
 incompatibility, and unexpected UI exceptions are fatal surfaces. Request-level
 product errors remain transcript feedback and do not masquerade as process

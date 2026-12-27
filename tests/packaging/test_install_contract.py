@@ -72,6 +72,12 @@ def test_shell_installer_has_safe_supported_host_contract() -> None:
     )
     assert 'rm -rf "$INSTALL_ROOT/app"' not in source
     assert source.count('export PATH="$HOME/.local/bin:$PATH"') == 1
+    assert "tui/dist/cli/install-probe.js" in source
+    assert (
+        source.index('probe_staged_core "$STAGE"')
+        < source.index('echo "validated"')
+        < source.index('commit_staged_install "$STAGED_APP"')
+    )
     assert "uv-install.sh" not in source
 
 
@@ -154,6 +160,12 @@ def test_windows_installer_has_safe_supported_host_contract() -> None:
     assert "PROCESSOR_ARCHITECTURE" not in source
     assert "[Environment]::OSVersion" not in source
     assert "uv-install.ps1" not in source
+    assert r"tui\dist\cli\install-probe.js" in source
+    assert (
+        source.index("Assert-StagedCore -Stage $Stage")
+        < source.index('Write-Output "validated"')
+        < source.index("Invoke-InstallTransaction `")
+    )
 
 
 def test_windows_installer_parses_in_powershell() -> None:

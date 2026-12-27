@@ -197,6 +197,71 @@ function Reconcile-InstallTransaction([string]$InstallRoot) {
     }
 }
 
+# BEGIN STAGED CORE CHECK
+function New-StagedCoreWrapper([string]$CoreBin, [string]$PythonRelative) {
+    $CoreWrapper = Join-Path $CoreBin "awesome-core.cmd"
+    $CoreWrapperBody = @"
+@echo off
+set "APP_ROOT=%~dp0..\..\.."
+set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
+"%APP_ROOT%\$PythonRelative" -c "import site,sys; site.addsitedir(sys.argv.pop(1)); from awesome_agent.protocol.stdio import main; main()" "%PYTHONPATH%" %*
+"@
+    Set-Content -LiteralPath $CoreWrapper -Value $CoreWrapperBody -Encoding Ascii
+}
+
+function Assert-StagedCore([string]$Stage, [string]$Node, [string]$StagedApp) {
+    $ProbeRoot = Join-Path $Stage "core-check"
+    $ProbeHome = Join-Path $ProbeRoot "home"
+    $Workspace = Join-Path $ProbeRoot "workspace"
+    New-Item -ItemType Directory -Path $ProbeRoot | Out-Null
+    New-Item -ItemType Directory -Path $ProbeHome, $Workspace | Out-Null
+    $CoreBin = Join-Path $StagedApp "core\.venv\Scripts"
+    $Wrapper = Join-Path $CoreBin "awesome-core.cmd"
+    $Probe = Join-Path $StagedApp "tui\dist\cli\install-probe.js"
+    $System32 = Join-Path $env:SystemRoot "System32"
+    $Start = [Diagnostics.ProcessStartInfo]::new()
+    $Start.FileName = $Node
+    $Start.Arguments = '"{0}" "{1}"' -f $Probe, $Wrapper
+    $Start.WorkingDirectory = $Workspace
+    $Start.UseShellExecute = $false
+    $Start.CreateNoWindow = $true
+    $Start.RedirectStandardOutput = $true
+    $Start.RedirectStandardError = $true
+    $Variables = $Start.EnvironmentVariables
+    $Variables.Clear()
+    $Variables["SystemRoot"] = $env:SystemRoot
+    $Variables["windir"] = $env:SystemRoot
+    $Variables["ComSpec"] = Join-Path $System32 "cmd.exe"
+    $Variables["PATH"] = "$CoreBin;$System32"
+    $Variables["PATHEXT"] = ".COM;.EXE;.BAT;.CMD"
+    foreach ($Name in @("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")) {
+        $Variables[$Name] = $ProbeHome
+    }
+    $Variables["AWESOME_HOME"] = Join-Path $ProbeHome ".awesome"
+    $Variables["TEMP"] = $ProbeRoot
+    $Variables["TMP"] = $ProbeRoot
+    foreach ($Name in @("PYTHONUTF8", "PYTHONNOUSERSITE", "PYTHONSAFEPATH", "PYTHONDONTWRITEBYTECODE")) {
+        $Variables[$Name] = "1"
+    }
+    $Child = [Diagnostics.Process]::Start($Start)
+    try {
+        $Output = $Child.StandardOutput.ReadToEndAsync()
+        $Errors = $Child.StandardError.ReadToEndAsync()
+        if (-not $Child.WaitForExit(35000)) {
+            & (Join-Path $System32 "taskkill.exe") /PID $Child.Id /T /F | Out-Null
+            throw "Staged Core handshake timed out."
+        }
+        if ($Child.ExitCode -ne 0 -or -not $Output.Wait(1000) -or
+            -not $Errors.Wait(1000) -or $Output.Result.Trim() -cne "core-ready") {
+            throw "Staged Core handshake failed."
+        }
+    }
+    finally {
+        $Child.Dispose()
+    }
+}
+# END STAGED CORE CHECK
+
 function Install-LauncherAtomically(
     [string]$InstallRoot,
     [string]$LauncherDirectory
@@ -436,14 +501,7 @@ try {
     Assert-NativeSuccess "private Core install"
     $ResolvedApp = [IO.Path]::GetFullPath($StagedApp).TrimEnd("\") + "\"
     $PythonRelative = $ResolvedPython.Substring($ResolvedApp.Length)
-    $CoreWrapper = Join-Path $CoreBin "awesome-core.cmd"
-    $CoreWrapperBody = @"
-@echo off
-set "APP_ROOT=%~dp0..\..\.."
-set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
-"%APP_ROOT%\$PythonRelative" -c "import site,sys; site.addsitedir(sys.argv.pop(1)); from awesome_agent.protocol.stdio import main; main()" "%PYTHONPATH%" %*
-"@
-    Set-Content -LiteralPath $CoreWrapper -Value $CoreWrapperBody -Encoding Ascii
+    New-StagedCoreWrapper -CoreBin $CoreBin -PythonRelative $PythonRelative
     & $Node $NpmCli ci --omit=dev --ignore-scripts --prefix (Join-Path $StagedApp "tui")
     Assert-NativeSuccess "private TUI install"
 
@@ -474,6 +532,7 @@ set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
         $CliVersion -ne $Version) {
         throw "Staged application version validation failed."
     }
+    Assert-StagedCore -Stage $Stage -Node $Node -StagedApp $StagedApp
     Write-Output "validated"
 
     Invoke-InstallTransaction `

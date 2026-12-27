@@ -329,6 +329,39 @@ _install_write_shell_quoted() {
     printf "'"
 }
 
+# BEGIN STAGED CORE CHECK
+write_core_wrapper() (
+    CORE_BIN=$1
+    PYTHON_RELATIVE=$2
+    cat >"$CORE_BIN/awesome-core" <<EOF
+#!/bin/sh
+APP_ROOT=\$(CDPATH= cd "\$(dirname "\$0")/../../.." && pwd)
+PYTHONPATH="\$APP_ROOT/core/.venv/site-packages"
+export PYTHONPATH
+exec "\$APP_ROOT/$PYTHON_RELATIVE" -c \
+    'import site,sys; site.addsitedir(sys.argv.pop(1)); from awesome_agent.protocol.stdio import main; main()' \
+    "\$PYTHONPATH" "\$@"
+EOF
+    chmod 755 "$CORE_BIN/awesome-core"
+)
+
+probe_staged_core() (
+    probe_root="$1/core-check"
+    node=$2
+    app=$3
+    bin="$app/core/.venv/bin"
+    mkdir "$probe_root" || exit 1
+    mkdir "$probe_root/workspace" "$probe_root/home" || exit 1
+    cd "$probe_root/workspace" || exit 1
+    # Never accept a wrapper from the invoking shell or reuse user state.
+    result=$(env -i PATH="$bin:/usr/bin:/bin" HOME="$probe_root/home" \
+        AWESOME_HOME="$probe_root/home/.awesome" TMPDIR="$probe_root" \
+        PYTHONUTF8=1 PYTHONNOUSERSITE=1 PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1 \
+        "$node" "$app/tui/dist/cli/install-probe.js" "$bin/awesome-core" 2>/dev/null) || exit 1
+    [ "$result" = "core-ready" ]
+)
+# END STAGED CORE CHECK
+
 install_launcher_atomically() {
     if [ -e "$LAUNCHER_DIR" ] || [ -L "$LAUNCHER_DIR" ]; then
         [ -d "$LAUNCHER_DIR" ] && [ ! -L "$LAUNCHER_DIR" ] || return 1
@@ -548,16 +581,7 @@ REQUIREMENTS="$STAGED_APP/core/requirements.lock"
 "$UV" pip install --python "$PYTHON" --target "$SITE_PACKAGES" \
     --no-deps "${WHEEL}[memory]"
 PYTHON_RELATIVE=${PYTHON#"$STAGED_APP/"}
-cat >"$CORE_BIN/awesome-core" <<EOF
-#!/bin/sh
-APP_ROOT=\$(CDPATH= cd "\$(dirname "\$0")/../../.." && pwd)
-PYTHONPATH="\$APP_ROOT/core/.venv/site-packages"
-export PYTHONPATH
-exec "\$APP_ROOT/$PYTHON_RELATIVE" -c \
-    'import site,sys; site.addsitedir(sys.argv.pop(1)); from awesome_agent.protocol.stdio import main; main()' \
-    "\$PYTHONPATH" "\$@"
-EOF
-chmod 755 "$CORE_BIN/awesome-core"
+write_core_wrapper "$CORE_BIN" "$PYTHON_RELATIVE"
 "$NODE" "$NPM_CLI" ci --omit=dev --ignore-scripts --prefix "$STAGED_APP/tui"
 
 PYTHON_VERSION=$(PYTHONPATH="$SITE_PACKAGES" "$PYTHON" -c \
@@ -568,6 +592,7 @@ CLI_VERSION=$(PATH="$CORE_BIN:$PATH" \
 [ "$PYTHON_VERSION" = "$VERSION" ] || fail "private Core version check failed"
 [ "$STAGED_NODE_VERSION" = "$NODE_VERSION" ] || fail "private Node version check failed"
 [ "$CLI_VERSION" = "$VERSION" ] || fail "public CLI version check failed"
+probe_staged_core "$STAGE" "$NODE" "$STAGED_APP" || fail "staged Core handshake failed"
 echo "validated"
 
 commit_staged_install "$STAGED_APP" || fail "atomic application replacement failed"

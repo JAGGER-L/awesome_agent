@@ -252,8 +252,9 @@ Thread 或写入 transcript 历史。Composer 为空时，Up 会先召回最新�
 
 ## 终端与进程失败
 
-Node 早于 22 时，CLI 会在启动前退出。交互启动还要求两个 terminal stream 都是 TTY；
-`awesome run` 不要求。Core 丢失、格式错误的 NDJSON、protocol 或版本不兼容，以及意外 UI
+CLI 在启动 Core 前要求 Node.js 稳定版至少为 22.23.1。`--version` 与 `--help` 在此检查前处理。
+交互启动还要求标准输入和输出都是 TTY。`awesome run` 支持管道。
+Core 丢失、格式错误的 NDJSON、protocol 或版本不兼容，以及意外 UI
 exception 都会产生 fatal 界面。请求级产品
 错误仍是 transcript feedback，不会伪装成进程失败。
 

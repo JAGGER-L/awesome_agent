@@ -164,6 +164,7 @@ def _refresh_release_checksums(release: Path, version: str) -> None:
 def _stub_runtime_verification(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(release_verifier, "_verify_core_install", lambda *_: None)
     monkeypatch.setattr(release_verifier, "_verify_tui", lambda *_: None)
+    monkeypatch.setattr(release_verifier, "_verify_installer_wrapper", lambda *_: None)
 
 
 def _fixture(root: Path, *, version: str = "1.0.0") -> Path:
@@ -186,6 +187,9 @@ def _fixture(root: Path, *, version: str = "1.0.0") -> Path:
     (tui / "dist" / "cli" / "index.js").write_text(
         "#!/usr/bin/env node\n",
         encoding="utf-8",
+    )
+    (tui / "dist" / "cli" / "install-probe.js").write_text(
+        "// staged wrapper check\n", encoding="utf-8"
     )
     package = {"name": "@awesome-agent/tui", "version": version, "license": "MIT"}
     lock = {"name": "@awesome-agent/tui", "version": version, "packages": {"": package}}
@@ -439,6 +443,11 @@ def test_bundle_requires_wheel_and_compiled_tui(tmp_path: Path) -> None:
         assemble_bundle(tmp_path, "1.0.0")
 
     _fixture(tmp_path)
+    (tmp_path / "tui" / "dist" / "cli" / "install-probe.js").unlink()
+    with pytest.raises(BundleError, match="probe"):
+        assemble_bundle(tmp_path, "1.0.0")
+
+    _fixture(tmp_path)
     (tmp_path / "dist" / "release-requirements.txt").unlink()
     with pytest.raises(BundleError, match="requirements"):
         assemble_bundle(tmp_path, "1.0.0")
@@ -471,6 +480,72 @@ def test_bundle_rejects_non_reproducible_lock_entries(
 
     with pytest.raises(BundleError, match="requirements"):
         assemble_bundle(tmp_path, "1.0.0")
+
+
+def test_installer_check_rejects_modified_functions_before_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    installer = "install.ps1" if sys.platform == "win32" else "install.sh"
+    source = (ROOT / installer).read_text(encoding="utf-8")
+    marker = "# BEGIN STAGED CORE CHECK\n"
+    (tmp_path / installer).write_text(
+        source.replace(marker, marker + "echo unexpected\n"), encoding="utf-8"
+    )
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("executed"))
+    with pytest.raises(BundleVerificationError, match="installer probe"):
+        release_verifier._verify_installer_wrapper(tmp_path / "app", tmp_path)
+
+
+@pytest.mark.parametrize("failure", ["exit", "absent", "timeout", "ok"])
+def test_installer_check_requires_bounded_positive_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "canary")
+    monkeypatch.setenv("AWESOME_HOME", "real-home")
+    monkeypatch.setattr(release_verifier, "resolve_executable", lambda name: name)
+    calls = []
+
+    def run(
+        command: list[str], **options: object
+    ) -> subprocess.CompletedProcess[bytes]:
+        calls.append(command)
+        assert options["timeout"] == 45
+        assert options["stderr"] == subprocess.DEVNULL
+        env = options["env"]
+        assert isinstance(env, dict)
+        assert "DEEPSEEK_API_KEY" not in env and "AWESOME_HOME" not in env
+        assert env["HOME"] == str(tmp_path)
+        assert "https://" not in command[-1]
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired(command, 45)
+        return subprocess.CompletedProcess(
+            command,
+            1 if failure == "exit" else 0,
+            stdout=b"" if failure == "absent" else b"verified\n",
+        )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    if failure == "ok":
+        release_verifier._verify_installer_wrapper(tmp_path / "app", ROOT)
+    else:
+        with pytest.raises(
+            BundleVerificationError, match="installer Core check failed"
+        ):
+            release_verifier._verify_installer_wrapper(tmp_path / "app", ROOT)
+    assert len(calls) == 1
+
+
+def test_bundle_verifier_requires_the_installer_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fixture(tmp_path)
+    bundle = assemble_bundle(tmp_path, "1.0.0").archive
+    _remove_bundle_member(bundle, "awesome-1.0.0/tui/dist/cli/install-probe.js")
+    _refresh_release_checksums(bundle.parent, "1.0.0")
+    _stub_runtime_verification(monkeypatch)
+    with pytest.raises(BundleVerificationError, match="member inventory"):
+        verify_release_bundle(bundle, "1.0.0")
 
 
 def test_bundle_verifier_rejects_empty_wheel_before_runtime_fallback(
@@ -1475,6 +1550,7 @@ def test_bundle_is_deterministic_and_has_exact_members(tmp_path: Path) -> None:
             "awesome-1.0.0/core/requirements.lock",
             "awesome-1.0.0/tui/LICENSE",
             "awesome-1.0.0/tui/dist/cli/index.js",
+            "awesome-1.0.0/tui/dist/cli/install-probe.js",
             "awesome-1.0.0/tui/package-lock.json",
             "awesome-1.0.0/tui/package.json",
         ]
