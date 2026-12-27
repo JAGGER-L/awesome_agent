@@ -139,10 +139,6 @@ async def disabled_turn_extension_preparer() -> None:
     return None
 
 
-async def disabled_change_reconciler() -> None:
-    return None
-
-
 def fail_closed_replay_safety(tool_name: str) -> ToolReplaySafety:
     del tool_name
     return ToolReplaySafety.NON_REPLAYABLE
@@ -175,7 +171,6 @@ class TurnCoordinator:
         emitter: EventEmitter,
         checkpoints: TurnCheckpointStore,
         seal_changes: Callable[[str], Awaitable[None]],
-        reconcile_changes: Callable[[], Awaitable[None]] = (disabled_change_reconciler),
         turn_input_preparer: Callable[[Turn, str], None] = lambda turn, content: None,
         turn_extension_preparer: TurnExtensionPreparer = (
             disabled_turn_extension_preparer
@@ -194,7 +189,6 @@ class TurnCoordinator:
         self._emitter = emitter
         self._checkpoints = checkpoints
         self._seal_changes = seal_changes
-        self._reconcile_changes = reconcile_changes
         self._turn_input_preparer = turn_input_preparer
         self._turn_extension_preparer = turn_extension_preparer
         self._context_snapshot_validator = context_snapshot_validator
@@ -633,175 +627,104 @@ class TurnCoordinator:
         return RecoveryStatus.CLEANED
 
     async def reconcile_startup(self) -> tuple[RecoveryResult, ...]:
-        await self._reconcile_changes()
+        # Runtime construction has already reconciled the Change Journal under
+        # the workspace leases. The saver inventory can only narrow terminal work.
+        ids = await self._checkpoints.checkpoint_turn_ids()
+        candidates = await self._conversation.recovery_candidates(
+            self._workspace_key, checkpoint_ids=ids
+        )
         results: list[RecoveryResult] = []
-        for thread in await self._conversation.list_threads(self._workspace_key):
-            view = await self._conversation.read_thread(thread.id)
-            for turn in view.turns:
-                if turn.status is not TurnStatus.IN_PROGRESS:
-                    cleanup = await self._clean_terminal_checkpoint(turn.id)
-                    if cleanup is not None:
-                        results.append(
-                            RecoveryResult(
-                                thread_id=thread.id,
-                                turn_id=turn.id,
-                                status=cleanup,
-                            )
-                        )
-                    continue
-                try:
-                    state = await self._checkpoints.latest_state(turn.id)
-                except CheckpointCorrupt:
-                    await self._fail_recovery(turn, "checkpoint_corrupt")
+        for candidate in candidates:
+            if candidate.status is not TurnStatus.IN_PROGRESS:
+                cleanup = await self._clean_terminal_checkpoint(candidate.turn_id)
+                if cleanup is not None:
                     results.append(
                         RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_corrupt",
+                            thread_id=candidate.thread_id,
+                            turn_id=candidate.turn_id,
+                            status=cleanup,
                         )
                     )
-                    continue
-                if state is None:
-                    await self._fail_recovery(turn, "checkpoint_missing")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_missing",
-                        )
-                    )
-                    continue
-                if not _checkpoint_identity_is_valid(
-                    state,
-                    view=view,
-                    turn=turn,
-                    workspace_key=self._workspace_key,
-                ):
-                    await self._fail_recovery(turn, "checkpoint_corrupt")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_corrupt",
-                        )
-                    )
-                    continue
-                try:
-                    reconciled_turn = await _reconcile_frozen_context_snapshot(
-                        state,
-                        view,
-                        turn,
-                        self._context_snapshot_validator,
-                        self._conversation,
-                    )
-                except ConversationConflict:
-                    await self._fail_recovery(turn, "context_snapshot_conflict")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="context_snapshot_conflict",
-                        )
-                    )
-                    continue
-                if reconciled_turn is None:
-                    await self._fail_recovery(turn, "context_snapshot_missing")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="context_snapshot_missing",
-                        )
-                    )
-                    continue
-                turn = reconciled_turn
-                answer = deliverable_answer(state)
-                if answer is not None:
-                    facts = observed_turn_facts(state)
-                    try:
-                        checked, citations = recover_answer_sources(state, answer)
-                    except (ValueError, RuntimeError):
-                        await self._fail_recovery(
-                            turn, "checkpoint_corrupt", facts=facts
-                        )
-                        results.append(
-                            RecoveryResult(
-                                thread_id=thread.id,
-                                turn_id=turn.id,
-                                status=RecoveryStatus.FAILED,
-                                error_code="checkpoint_corrupt",
-                            )
-                        )
-                        continue
-                    await self._conversation.complete_turn(
-                        turn.id,
-                        checked,
-                        facts.usage,
-                        state["termination_reason"] or "completed",
-                        facts.context_manifest,
-                        citations,
-                    )
-                    await self._cleanup_committed_turn(turn.id)
-                    await self._emit_recovery_events(turn)
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FINALIZED,
-                        )
-                    )
-                    continue
-                resumable_budget_interruption = _resumable_budget_interruption(
-                    state,
-                    turn,
+                continue
+            view = await self._conversation.read_thread(candidate.thread_id)
+            self._require_thread_workspace(view.thread)
+            turn = next(
+                (item for item in view.turns if item.id == candidate.turn_id), None
+            )
+            if turn is None or turn.status is not TurnStatus.IN_PROGRESS:
+                raise ConversationConflict(
+                    "The recovery candidate changed during activation."
                 )
-                if state["final_answer"] is not None or (
-                    state["termination_reason"] is not None
-                    and not resumable_budget_interruption
-                ):
-                    reason = state["termination_reason"] or "model_provider_protocol"
-                    await self._fail_recovery(
-                        turn,
-                        reason,
-                        facts=observed_turn_facts(state),
-                    )
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code=reason,
-                        )
-                    )
-                    continue
-                if not resumable_budget_interruption and _uncertain_tool_call(
-                    state,
-                    self._tool_replay_safety,
-                ):
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.INTERACTION_REQUIRED,
-                            uncertain_tool=ToolCall.model_validate(
-                                state["pending_tool_calls"][state["next_tool_index"]]
-                            ).name,
-                        )
-                    )
-                    continue
-                results.append(
-                    RecoveryResult(
-                        thread_id=thread.id,
-                        turn_id=turn.id,
-                        status=RecoveryStatus.RESUMABLE,
-                    )
-                )
+            results.append(await self._recover_active_turn(view, turn))
         return tuple(results)
+
+    async def _recover_active_turn(
+        self, view: ThreadView, turn: Turn
+    ) -> RecoveryResult:
+        try:
+            state = await self._checkpoints.latest_state(turn.id)
+        except CheckpointCorrupt:
+            return await self._fail_recovery(turn, "checkpoint_corrupt")
+        if state is None:
+            return await self._fail_recovery(turn, "checkpoint_missing")
+        if not _checkpoint_identity_is_valid(
+            state, view=view, turn=turn, workspace_key=self._workspace_key
+        ):
+            return await self._fail_recovery(turn, "checkpoint_corrupt")
+        try:
+            reconciled_turn = await _reconcile_frozen_context_snapshot(
+                state, view, turn, self._context_snapshot_validator, self._conversation
+            )
+        except ConversationConflict:
+            return await self._fail_recovery(turn, "context_snapshot_conflict")
+        if reconciled_turn is None:
+            return await self._fail_recovery(turn, "context_snapshot_missing")
+        turn = reconciled_turn
+        answer = deliverable_answer(state)
+        if answer is not None:
+            facts = observed_turn_facts(state)
+            try:
+                checked, citations = recover_answer_sources(state, answer)
+            except (ValueError, RuntimeError):
+                return await self._fail_recovery(
+                    turn, "checkpoint_corrupt", facts=facts
+                )
+            await self._conversation.complete_turn(
+                turn.id,
+                checked,
+                facts.usage,
+                state["termination_reason"] or "completed",
+                facts.context_manifest,
+                citations,
+            )
+            await self._cleanup_committed_turn(turn.id)
+            await self._emit_recovery_events(turn)
+            return RecoveryResult(
+                thread_id=turn.thread_id,
+                turn_id=turn.id,
+                status=RecoveryStatus.FINALIZED,
+            )
+        interrupted = _resumable_budget_interruption(state, turn)
+        if state["final_answer"] is not None or (
+            state["termination_reason"] is not None and not interrupted
+        ):
+            return await self._fail_recovery(
+                turn,
+                state["termination_reason"] or "model_provider_protocol",
+                facts=observed_turn_facts(state),
+            )
+        if not interrupted and _uncertain_tool_call(state, self._tool_replay_safety):
+            return RecoveryResult(
+                thread_id=turn.thread_id,
+                turn_id=turn.id,
+                status=RecoveryStatus.INTERACTION_REQUIRED,
+                uncertain_tool=ToolCall.model_validate(
+                    state["pending_tool_calls"][state["next_tool_index"]]
+                ).name,
+            )
+        return RecoveryResult(
+            thread_id=turn.thread_id, turn_id=turn.id, status=RecoveryStatus.RESUMABLE
+        )
 
     async def _start_turn(
         self,
@@ -1303,7 +1226,7 @@ class TurnCoordinator:
         error_code: str,
         *,
         facts: ObservedTurnFacts | None = None,
-    ) -> None:
+    ) -> RecoveryResult:
         observed = facts or ObservedTurnFacts()
         await self._conversation.fail_turn(
             turn.id,
@@ -1313,6 +1236,12 @@ class TurnCoordinator:
         )
         await self._cleanup_committed_turn(turn.id)
         await self._emit_recovery_events(turn, error_code=error_code)
+        return RecoveryResult(
+            thread_id=turn.thread_id,
+            turn_id=turn.id,
+            status=RecoveryStatus.FAILED,
+            error_code=error_code,
+        )
 
     async def _emit_recovery_events(
         self,

@@ -1294,6 +1294,9 @@ class NeverGraph:
 
 
 class Checkpoints:
+    async def checkpoint_turn_ids(self) -> frozenset[str]:
+        return frozenset()
+
     async def exists(self, turn_id: str) -> bool:
         return False
 

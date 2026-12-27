@@ -375,7 +375,23 @@ power-loss commit across the two user files.
 
 ## Recovery decisions
 
-The coordinator classifies an unfinished Turn:
+During activation the candidate runtime reconciles the Change Journal once,
+under both Workspace leases and before Turn recovery or publication. The
+checkpoint adapter uses at most 16 SQLite saver pages of nine rows each.
+It collects Turn IDs without deserializing channels or pending writes.
+The last checkpoint ID of a full page may occur in multiple Turns. The
+next page includes that entire group. Only a complete inventory can
+narrow terminal cleanup. A page limit, a cursor that cannot advance or
+unreadable metadata triggers per-Turn checks in the active Workspace.
+A decode error first requires a successful independent read. No private saver tables or
+new persistent flags are needed.
+
+The Application query projects Thread ID, Turn ID and status. It always
+includes every in-progress Turn, even if the saver is empty. Only those
+Turns require their full Thread for validation. Terminal cleanup checks
+the exact checkpoint again and never deletes by inventory alone.
+
+The coordinator handles these cases:
 
 - completed valid graph state: finish product persistence and delete the
   checkpoint;

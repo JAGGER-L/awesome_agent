@@ -23,6 +23,7 @@ from langgraph.runtime import Runtime
 from awesome_agent.agent import AgentRuntimeContext, AgentState, new_agent_state
 from awesome_agent.agent.nodes import execute_one_tool
 from awesome_agent.application import composition
+from awesome_agent.application.change_scope import ChangeScope
 from awesome_agent.application.command_results import (
     DiffCommandPayload,
     StatusCommandPayload,
@@ -30,7 +31,7 @@ from awesome_agent.application.command_results import (
 from awesome_agent.application.commands import CommandIntent, CommandName
 from awesome_agent.application.contracts import ProductErrorCode, ThreadReadQuery
 from awesome_agent.application.facade import LocalApplication
-from awesome_agent.config import TurnConfig, UserConfigWriter
+from awesome_agent.config import BudgetConfig, TurnConfig, UserConfigWriter
 from awesome_agent.context import calculate_context_budget, estimate_messages
 from awesome_agent.conversation import ConversationService, Turn, TurnStatus
 from awesome_agent.core.changes import ChangeJournal, FileChangeKind, FileNodeType
@@ -64,7 +65,10 @@ from awesome_agent.paths import AwesomePaths
 from awesome_agent.protocol.jsonrpc import JsonRpcDispatcher
 from awesome_agent.storage import ApplicationSQLite
 from awesome_agent.storage.changes import FileChangeBlobStore, SQLiteChangeSetStore
-from awesome_agent.storage.checkpoints import sqlite_checkpoint_saver
+from awesome_agent.storage.checkpoints import (
+    LangGraphCheckpointStore,
+    sqlite_checkpoint_saver,
+)
 from awesome_agent.storage.conversations import SQLiteConversationRepositories
 from awesome_agent.storage.trust import SQLiteWorkspaceTrustStore
 from awesome_agent.version import PRODUCT_VERSION
@@ -369,6 +373,118 @@ async def _store_checkpoint(
     }
     await saver.aput(checkpoint_config, checkpoint, {}, {})
     return turn, state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode", ["empty", "residue", "pages", "overflow", "unreadable"]
+)
+async def test_activation_limits_checkpoint_probes_without_skipping_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    home, workspace, _, _ = await _seed_recovery_application(tmp_path, tool_names=())
+    database = ApplicationSQLite(home / "state" / "application.db")
+    await database.initialize()
+    try:
+        conversation = ConversationService(
+            store=SQLiteConversationRepositories(database)
+        )
+        key = resolve_workspace(workspace).key
+        own = await conversation.create_thread(key)
+        other = await conversation.create_thread("other_workspace")
+        config = TurnConfig(
+            provider="deepseek",
+            model="deepseek/deepseek-v4-flash",
+            budgets=BudgetConfig(),
+        )
+        terminal = []
+        for i in range(12):
+            turn = await conversation.begin_turn(
+                own.id, "question", config, client_message_id=f"client_q{i}"
+            )
+            await conversation.fail_turn(turn.id, "test_failure")
+            terminal.append(turn.id)
+        foreign = await conversation.begin_turn(
+            other.id, "question", config, client_message_id="client_other"
+        )
+        await conversation.fail_turn(foreign.id, "test_failure")
+    finally:
+        await database.aclose()
+    if mode != "empty":
+        async with sqlite_checkpoint_saver(home / "state" / "checkpoints.db") as saver:
+            for turn_id in [
+                terminal[0],
+                foreign.id,
+                *([terminal[-1]] * {"pages": 24, "overflow": 140}.get(mode, 1)),
+            ]:
+                await saver.aput(
+                    {"configurable": {"thread_id": turn_id, "checkpoint_ns": ""}},
+                    empty_checkpoint(),
+                    {},
+                    {},
+                )
+
+    events: list[str] = []
+    probed: list[str] = []
+    reads: list[str] = []
+    original_reconcile = ChangeScope.reconcile
+    original_exists = LangGraphCheckpointStore.exists
+    original_read = ConversationService.read_thread
+    original_list = AsyncSqliteSaver.alist
+
+    async def journal(scope: ChangeScope) -> None:
+        await original_reconcile(scope)
+        events.append("journal")
+
+    async def scan(
+        saver: AsyncSqliteSaver, *args: Any, **kw: Any
+    ) -> AsyncIterator[Any]:
+        events.append("inventory")
+        assert 0 < kw["limit"] < 24
+        if mode == "unreadable":
+            raise ValueError("unreadable metadata")
+        async for item in original_list(saver, *args, **kw):
+            yield item
+
+    async def exists(store: LangGraphCheckpointStore, turn_id: str) -> bool:
+        probed.append(turn_id)
+        return await original_exists(store, turn_id)
+
+    async def read(service: ConversationService, thread_id: str) -> Any:
+        reads.append(thread_id)
+        return await original_read(service, thread_id)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ChangeScope, "reconcile", journal)
+        scoped.setattr(AsyncSqliteSaver, "alist", scan)
+        scoped.setattr(LangGraphCheckpointStore, "exists", exists)
+        scoped.setattr(ConversationService, "read_thread", read)
+        app, backend, _ = await _restart_with_graph(
+            home, workspace, CompletingRecoveryGraph({}), CollectingEventSink(), scoped
+        )
+        try:
+            assert events[:2] == ["journal", "inventory"]
+            assert events.count("journal") == 1
+            if mode in {"pages", "overflow"}:
+                assert 1 < events.count("inventory") <= 16
+            else:
+                assert events.count("inventory") == 1
+            assert not reads
+            if mode == "empty":
+                assert not probed
+            else:
+                assert foreign.id not in probed
+                if mode in {"residue", "pages"}:
+                    assert probed == [terminal[0], terminal[-1]]
+                else:
+                    assert probed == terminal
+                store = backend._checkpoints
+                assert store is not None
+                assert not await original_exists(store, terminal[0])
+                assert not await original_exists(store, terminal[-1])
+                assert await original_exists(store, foreign.id)
+        finally:
+            await app.shutdown()
 
 
 @pytest.mark.asyncio

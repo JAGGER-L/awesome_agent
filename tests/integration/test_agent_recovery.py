@@ -86,6 +86,9 @@ class RecoveryToolArguments(BaseModel):
 
 
 class RecoveryCheckpoints:
+    async def checkpoint_turn_ids(self) -> frozenset[str]:
+        return frozenset(self.states).difference(self.deleted)
+
     def __init__(self) -> None:
         self.states: dict[str, AgentState | Exception] = {}
         self.deleted: list[str] = []
@@ -439,23 +442,12 @@ async def test_startup_reconciles_complete_resumable_missing_corrupt_and_leftove
     }
     final_state = cast(AgentState, checkpoints.states[turns["final"].id])
     await _freeze_context(final_state, turns["final"], conversation)
-    order: list[str] = []
-    original_exists = checkpoints.exists
-
-    async def observed_exists(turn_id: str) -> bool:
-        order.append("checkpoint")
-        return await original_exists(turn_id)
-
-    checkpoints.exists = observed_exists  # type: ignore[method-assign]
     sink = CollectingEventSink()
     emitter = EventEmitter(
         session_id="session_1",
         workspace_key="workspace_1",
         sink=sink,
     )
-
-    async def reconcile_changes() -> None:
-        order.append("changes")
 
     coordinator = TurnCoordinator(
         workspace_key="workspace_1",
@@ -467,12 +459,11 @@ async def test_startup_reconciles_complete_resumable_missing_corrupt_and_leftove
         emitter=emitter,
         checkpoints=checkpoints,
         seal_changes=_noop_seal_changes,
-        reconcile_changes=reconcile_changes,
     )
 
     results = await coordinator.reconcile_startup()
 
-    assert order[0] == "changes"
+    assert f"exists:{turns['leftover'].id}" in checkpoints.observations
     statuses = {result.turn_id: result.status for result in results}
     assert statuses == {
         turns["final"].id: RecoveryStatus.FINALIZED,

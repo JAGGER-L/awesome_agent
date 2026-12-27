@@ -16,6 +16,7 @@ from awesome_agent.conversation.materialization import (
     materialization_source_fingerprint,
 )
 from awesome_agent.conversation.models import (
+    RecoveryCandidate,
     Thread,
     ThreadEntry,
     ThreadEntryKind,
@@ -162,6 +163,42 @@ class SQLiteConversationRepositories:
         return await self._database.read(
             lambda connection: self._threads.list(workspace_key, connection=connection)
         )
+
+    async def recovery_candidates(
+        self, workspace_key: str, *, checkpoint_ids: frozenset[str] | None
+    ) -> Sequence[RecoveryCandidate]:
+        def select(connection: sqlite3.Connection) -> tuple[RecoveryCandidate, ...]:
+            # An empty inventory can use idx_turns_one_in_progress. A partial
+            # inventory must never exclude an older terminal checkpoint.
+            condition = ""
+            params = [workspace_key]
+            if checkpoint_ids is not None:
+                condition = "AND (turns.status = 'in_progress'"
+                if checkpoint_ids:
+                    placeholders = ",".join("?" for _ in checkpoint_ids)
+                    condition += f" OR turns.turn_id IN ({placeholders})"
+                    params.extend(checkpoint_ids)
+                condition += ")"
+            rows = connection.execute(
+                f"""
+                SELECT turns.thread_id, turns.turn_id, turns.status
+                FROM turns
+                JOIN threads ON threads.thread_id = turns.thread_id
+                LEFT JOIN thread_entries AS question
+                  ON question.thread_id = turns.thread_id
+                 AND question.entry_id = turns.user_entry_id
+                WHERE threads.workspace_key = ? {condition}
+                ORDER BY threads.updated_at DESC, threads.thread_id,
+                         question.sequence, turns.turn_id
+                """,
+                params,
+            )
+            return tuple(
+                RecoveryCandidate(thread_id, turn_id, TurnStatus(status))
+                for thread_id, turn_id, status in rows
+            )
+
+        return await self._database.read(select)
 
     async def match_threads(
         self,

@@ -16,6 +16,7 @@ from awesome_agent.conversation.materialization import (
 )
 from awesome_agent.conversation.models import (
     AssistantEntryMetadata,
+    RecoveryCandidate,
     Thread,
     ThreadEntry,
     ThreadEntryKind,
@@ -85,6 +86,16 @@ class ConversationService:
 
     async def list_threads(self, workspace_key: str) -> tuple[Thread, ...]:
         return tuple(await self._store.list_threads(workspace_key))
+
+    async def recovery_candidates(
+        self, workspace_key: str, *, checkpoint_ids: frozenset[str] | None
+    ) -> tuple[RecoveryCandidate, ...]:
+        """Always include unfinished Turns. None means the inventory was incomplete."""
+        return tuple(
+            await self._store.recovery_candidates(
+                workspace_key, checkpoint_ids=checkpoint_ids
+            )
+        )
 
     async def match_thread_prefix(
         self,

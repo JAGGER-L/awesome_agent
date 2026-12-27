@@ -2531,6 +2531,8 @@ class _LocalApplicationBackend:
                 session_id=self._session_id,
                 workspace=self._workspace,
             )
+            # Both leases are held. Reconcile once per candidate, before any
+            # extension setup, Turn recovery, or publication can use the journal.
             await change_scope.reconcile()
 
             catalog = await self._session_skill_catalog(application_config)
@@ -2780,7 +2782,6 @@ class _LocalApplicationBackend:
                 emitter=self._emitter,
                 checkpoints=checkpoints,
                 seal_changes=self._seal_turn,
-                reconcile_changes=change_scope.reconcile,
                 turn_input_preparer=context_service.prepare_turn,
                 turn_extension_preparer=self._prepare_turn_extensions,
                 context_snapshot_validator=context_service.validate_frozen_snapshot,

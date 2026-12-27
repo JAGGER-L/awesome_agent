@@ -60,8 +60,8 @@
     {
       "english_source": "docs/architecture/storage-and-recovery.md",
       "chinese_source": "docs/architecture/storage-and-recovery.zh-CN.md",
-      "english_sha256": "dd206711203edf1a050cbb3c09187472e9b87f2c0243d9f5a80a0afb3331ff9d",
-      "chinese_sha256": "5286b0c45175189a02ec41eb616cc0649917d055247e5a81925ab7d6ae04c526"
+      "english_sha256": "29cb2c379d7a69b91d31ef6af3ef147d288386ce2c5735b4fc6dbb59464aeea3",
+      "chinese_sha256": "3d3a08f427765115b663069296a669aa0fd9017e885ce22ad3d25ea804cb597b"
     },
     {
       "english_source": "docs/architecture/tools-and-changes.md",

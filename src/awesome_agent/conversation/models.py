@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Literal, NamedTuple, Self
 
 from pydantic import (
     BaseModel,
@@ -39,6 +39,12 @@ class TurnStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class RecoveryCandidate(NamedTuple):
+    thread_id: str
+    turn_id: str
+    status: TurnStatus
 
 
 class ToolActivityOrigin(StrEnum):

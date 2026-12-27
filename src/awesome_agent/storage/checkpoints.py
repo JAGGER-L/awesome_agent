@@ -60,7 +60,59 @@ class CheckpointCleanupPending(RuntimeError):
     """Terminal state is durable, but the checkpoint has not been removed."""
 
 
+_INVENTORY_PAGE_SIZE = 9
+_INVENTORY_MAX_PAGES = 16
+
+
+class _SkipCheckpointPayloads:
+    """Read keys without restoring graph data from other workspaces."""
+
+    def loads_typed(self, data: tuple[str, bytes]) -> None:
+        return None
+
+    def dumps_typed(self, obj: object) -> tuple[str, bytes]:
+        raise RuntimeError("The checkpoint inventory is read-only.")
+
+
+async def _checkpoint_inventory(index: AsyncSqliteSaver) -> frozenset[str] | None:
+    turn_ids: set[str] = set()
+    before: RunnableConfig | None = None
+    for _ in range(_INVENTORY_MAX_PAGES):
+        page = [
+            item.config
+            async for item in index.alist(
+                None, before=before, limit=_INVENTORY_PAGE_SIZE
+            )
+        ]
+        for config in page:
+            turn_id = config["configurable"]["thread_id"]
+            checkpoint_id = config["configurable"]["checkpoint_id"]
+            if not isinstance(turn_id, str) or not turn_id:
+                return None
+            if not isinstance(checkpoint_id, str) or not checkpoint_id:
+                return None
+            turn_ids.add(turn_id)
+        if len(page) < _INVENTORY_PAGE_SIZE:
+            return frozenset(turn_ids)
+        # The saver orders by checkpoint ID descending, with a strict 'before'
+        # cursor. Re-read the entire trailing group because other Turns can
+        # share its last ID. If no group is complete, fall back to exact checks.
+        last = page[-1]["configurable"]["checkpoint_id"]
+        before = next(
+            (
+                row
+                for row in reversed(page)
+                if row["configurable"]["checkpoint_id"] > last
+            ),
+            None,
+        )
+        if before is None:
+            return None
+    return None
+
+
 class TurnCheckpointStore(Protocol):
+    async def checkpoint_turn_ids(self) -> frozenset[str] | None: ...
     async def exists(self, turn_id: str) -> bool: ...
     async def latest_state(self, turn_id: str) -> AgentState | None: ...
     async def delete(self, turn_id: str) -> None: ...
@@ -70,6 +122,25 @@ class LangGraphCheckpointStore:
     def __init__(self, saver: BaseCheckpointSaver[str]) -> None:
         self._saver = saver
         self._unreadable: set[str] = set()
+
+    async def checkpoint_turn_ids(self) -> frozenset[str] | None:
+        """Return a complete small inventory, or None to request per-Turn checks."""
+        saver = self._saver
+        if not isinstance(saver, AsyncSqliteSaver):
+            return None
+        try:
+            # alist normally deserializes graph channels and pending writes. Use
+            # a dedicated serializer without changing the live saver's settings.
+            # Serialize access to its connection and drain the bounded iterator.
+            async with saver.lock:
+                index = AsyncSqliteSaver(saver.conn, serde=_SkipCheckpointPayloads())
+                return await _checkpoint_inventory(index)
+        except (ValueError, TypeError, KeyError, EOFError, NotImplementedError):
+            if not await self.health():
+                raise CheckpointUnavailable from None
+            return None
+        except Exception:
+            raise CheckpointUnavailable from None
 
     async def _read(self, turn_id: str) -> CheckpointTuple | None:
         try:
