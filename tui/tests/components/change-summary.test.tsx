@@ -42,6 +42,23 @@ describe("ChangeSummary", () => {
     expect(frame).not.toContain("src/main.py");
   });
 
+  it("labels undone and unfinished changes", () => {
+    for (const [lifecycle, label] of [
+      ["undone", "undone"],
+      ["open", "pending"],
+    ] as const) {
+      const frame = render(
+        <ChangeSummary
+          changes={[textChange]}
+          lifecycle={lifecycle}
+          expanded={false}
+          width={80}
+        />,
+      ).lastFrame();
+      expect(frame).toContain(`1 file ${label}`);
+    }
+  });
+
   it("expands aligned rows with accessible git-style signs", () => {
     const frame = render(
       <ChangeSummary changes={changes} expanded width={80} />,

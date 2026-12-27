@@ -80,19 +80,26 @@ class FakeGateway:
         if "wait forever" in supplied:
             await asyncio.sleep(3_600)
         if "use tool" in supplied and self.calls == 1:
+            calls = [
+                ToolCall(
+                    call_id="call_read",
+                    name="read_file",
+                    arguments_json='{"path":"sample.txt"}',
+                )
+            ]
+            if "create an audited change" in supplied:
+                calls.append(
+                    ToolCall(
+                        call_id="call_write",
+                        name="write_file",
+                        arguments_json='{"path":"agent-created.txt","content":"tested"}',
+                    )
+                )
             yield TurnCompleted(
                 turn=ModelTurn(
                     provider=selected.provider,
                     model=selected.model,
-                    assistant=AssistantMessage(
-                        tool_calls=(
-                            ToolCall(
-                                call_id="call_read",
-                                name="read_file",
-                                arguments_json='{"path":"sample.txt"}',
-                            ),
-                        )
-                    ),
+                    assistant=AssistantMessage(tool_calls=tuple(calls)),
                     stop_reason=StopReason.TOOL_CALLS,
                 )
             )

@@ -7,10 +7,12 @@ import { useTheme } from "../theme.js";
 
 export function ChangeSummary({
   changes,
+  lifecycle,
   expanded,
   width,
 }: {
   readonly changes: readonly ChangeDelta[];
+  readonly lifecycle?: string;
   readonly expanded: boolean;
   readonly width: number;
 }) {
@@ -24,7 +26,12 @@ export function ChangeSummary({
       expanded={expanded}
       summary={
         <Text color={theme.secondary}>
-          ◇ {formatChangeCount(changes)} changed
+          ◇ {formatChangeCount(changes)}{" "}
+          {lifecycle === "undone"
+            ? "undone"
+            : lifecycle === "open"
+              ? "pending"
+              : "changed"}
         </Text>
       }
     >

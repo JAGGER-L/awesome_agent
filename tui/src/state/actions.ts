@@ -26,6 +26,11 @@ export type SurfaceAction =
       readonly transcript: readonly TranscriptBlock[];
     }
   | {
+      readonly type: "thread.change.updated";
+      readonly change_set_id: string;
+      readonly lifecycle: string;
+    }
+  | {
       readonly type: "thread.metadata.updated";
       readonly thread: MethodValue["thread.read"]["view"]["thread"];
     }
@@ -43,7 +48,7 @@ export type SurfaceAction =
       readonly type: "transcript.reconciled";
       readonly generation: number;
       readonly operation_id: string;
-      readonly turn_id: string;
+      readonly turn_id?: string | undefined;
       readonly blocks: readonly TranscriptBlock[];
       readonly thread?: MethodValue["thread.read"];
     }

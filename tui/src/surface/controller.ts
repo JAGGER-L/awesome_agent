@@ -20,6 +20,7 @@ import {
   type SurfaceStore,
   createSurfaceStore,
 } from "../state/index.js";
+import { reconcileDirectOperation } from "../transcript/hydrate.js";
 import { projectLiveTurn } from "../transcript/live.js";
 import { reconcileTerminalTurn } from "../transcript/reconcile.js";
 
@@ -115,7 +116,7 @@ export async function connectSurface(
     key: string,
     generation: number,
     operationId: string,
-    turnId: string,
+    turnId: string | undefined,
   ): Promise<void> => {
     if (reconciledTerminals.has(key)) return;
     reconciledTerminals.add(key);
@@ -125,7 +126,13 @@ export async function connectSurface(
       limit: 50,
     });
     const result = page.ok
-      ? reconcileTerminalTurn(live, page.value)
+      ? turnId
+        ? reconcileTerminalTurn(live, page.value)
+        : {
+            operation_id: operationId,
+            turn_id: undefined,
+            blocks: reconcileDirectOperation(operationId, page.value),
+          }
       : {
           operation_id: operationId,
           turn_id: turnId,
@@ -220,11 +227,17 @@ export async function connectSurface(
       event.event_type === "operation.failed" ||
       event.event_type === "operation.cancelled"
     ) {
+      const operation = store.getState().active_operation;
+      const direct =
+        operation && operation.id === event.operation_id
+          ? operation.direct_tool
+          : undefined;
       const threadId =
-        event.thread_id ?? store.getState().application?.current_thread_id;
-      const turnId =
-        event.turn_id ?? store.getState().active_operation?.turn?.id;
-      if (threadId && event.operation_id && turnId) {
+        event.thread_id ??
+        direct?.thread_id ??
+        store.getState().application?.current_thread_id;
+      const turnId = event.turn_id ?? operation?.turn?.id;
+      if (threadId && event.operation_id && (turnId || direct)) {
         const generation =
           operationGenerations.get(event.operation_id) ??
           store.getState().thread_generation;

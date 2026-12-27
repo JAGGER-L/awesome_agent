@@ -430,6 +430,15 @@ After reconnect or resume, `thread.read` is the durable source. Live projections
 are merged by stable identity instead of appended blindly, preventing duplicate
 messages when an event and hydrated transcript describe the same fact.
 
+A Turn owns its tools and changes even when an Operation ID is present.
+Only Direct commands use an Operation without a Turn. A completed Turn's
+assistant entry anchors its evidence across page boundaries. When no answer
+exists, use the user entry, including for failed and cancelled Turns. A
+historical answer with a conflicting termination reason remains visible with
+a warning. Reconnect replaces matching activity with durable evidence.
+Undo and redo update the lifecycle of the matching change set. Direct shell
+events are paired by Operation, Thread, and call ID before the terminal read.
+
 Nonfatal request failures remain visible in the current transcript and leave
 Composer usable. A malformed Core event, broken transport, or Core exit is
 fatal because the surface can no longer prove its projection; input is disabled

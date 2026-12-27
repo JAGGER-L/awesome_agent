@@ -73,6 +73,7 @@ export function BlockView({
       return (
         <ChangeSummary
           changes={block.changes}
+          lifecycle={block.lifecycle}
           expanded={detailsExpanded}
           width={width}
         />

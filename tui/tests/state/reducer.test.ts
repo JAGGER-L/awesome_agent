@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { eventEnvelopeSchema } from "../../src/protocol/events.js";
 import type { EventEnvelope } from "../../src/protocol/index.js";
 import {
   initialSurfaceState,
@@ -44,6 +45,58 @@ function lifecycle(
 }
 
 describe("surfaceReducer", () => {
+  it("only accepts one matching Direct execute pair without a Turn", () => {
+    function event(
+      sequence: number,
+      kind: "tool.started" | "tool.completed",
+      call_id = "call_direct",
+    ) {
+      return eventEnvelopeSchema.parse({
+        ...lifecycle(sequence, kind),
+        turn_id: undefined,
+        payload: {
+          kind,
+          call_id,
+          tool_name: "execute",
+          verb: "Run",
+          ...(kind === "tool.started"
+            ? {}
+            : { summary: "Exit code 0", outcome: "Completed", duration_ms: 3 }),
+        },
+      });
+    }
+    const receive = (
+      state: ReturnType<typeof initialSurfaceState>,
+      value: EventEnvelope,
+    ) =>
+      surfaceReducer(state, {
+        type: "event.received",
+        generation: 0,
+        event: value,
+      });
+    const active = receive(initialSurfaceState(), {
+      ...lifecycle(1, "operation.started"),
+      turn_id: undefined,
+    });
+    const started = receive(active, event(2, "tool.started"));
+    expect(started.fatal).toBeUndefined();
+    expect(receive(started, event(3, "tool.started")).fatal?.code).toBe(
+      "tool_start_invalid",
+    );
+    expect(
+      receive(started, event(3, "tool.completed", "other")).fatal?.code,
+    ).toBe("tool_terminal_invalid");
+    expect(
+      receive(started, { ...event(3, "tool.completed"), operation_id: "other" })
+        .fatal?.code,
+    ).toBe("tool_terminal_invalid");
+    const finished = receive(started, event(3, "tool.completed"));
+    expect(finished.fatal).toBeUndefined();
+    expect(receive(finished, event(4, "tool.completed")).fatal?.code).toBe(
+      "tool_terminal_invalid",
+    );
+  });
+
   it("retains the complete live usage projection", () => {
     const state = surfaceReducer(initialSurfaceState(), {
       type: "event.received",

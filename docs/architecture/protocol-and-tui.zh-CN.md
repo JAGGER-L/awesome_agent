@@ -363,6 +363,12 @@ start 与后续 delta 早于 command response 到达 stdio，它们仍进入新 
 重连或 resume 后，`thread.read` 是持久化来源。实时投影按稳定 identity 合并，而不是
 盲目追加，从而避免 event 与 hydration transcript 描述同一事实时产生重复消息。
 
+工具和变更只要带有 Turn ID，就归属该 Turn，即使同时有 Operation ID。
+只有直接命令按无 Turn 的 Operation 归组。已完成的 Turn 以助手条目作为跨页展示的锚点。
+没有回答时使用用户条目，包括失败和取消的 Turn。历史回答与终止原因冲突时保留原文并提示。
+重连时用持久化记录替换对应活动。撤销和重做会更新对应变更集的生命周期。
+直接命令的工具事件按 Operation、Thread 和调用 ID 配对，结束后读取持久记录。
+
 非致命请求失败会继续显示在当前 transcript 中，Composer 仍可使用。畸形 Core event、
 传输损坏或 Core 退出则是 fatal，因为界面无法继续证明其投影；此时会禁用输入，而不会
 假装本地状态是权威状态。

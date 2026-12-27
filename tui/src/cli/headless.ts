@@ -10,6 +10,7 @@ import {
   type StartupThreadResult,
 } from "../surface/startup.js";
 import type { SurfaceState } from "../state/model.js";
+import { isAnswerTermination } from "../transcript/durable.js";
 import { createClientMessageId } from "../transcript/identity.js";
 import type { HeadlessRunIntent, LaunchIntent } from "./args.js";
 import { StartupSessionController } from "./startup-session-controller.js";
@@ -259,13 +260,7 @@ async function executeHeadless(
     return failure("The completed Turn was not found in durable state.");
   if (
     turn.status !== "completed" ||
-    ![
-      "completed",
-      "stop",
-      "budget_final_response",
-      "tool_budget_exhausted",
-      "active_time_budget_exhausted",
-    ].includes(turn.termination_reason ?? "")
+    !isAnswerTermination(turn.termination_reason)
   ) {
     return failure(
       turn.error_code ?? turn.termination_reason ?? `Turn ${turn.status}.`,

@@ -5,6 +5,7 @@ export type ChangeDelta =
   MethodValue["thread.read"]["change_sets"][number]["changes"][number];
 
 export interface BlockBase {
+  readonly owner?: string;
   readonly key: string;
   readonly kind: string;
 }

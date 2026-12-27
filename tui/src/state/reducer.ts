@@ -1,5 +1,9 @@
 import type { EventEnvelope } from "../protocol/index.js";
-import { mergeTranscriptBlocks } from "../transcript/merge.js";
+import { hydrateThreadPage } from "../transcript/hydrate.js";
+import {
+  mergeTranscriptBlocks,
+  refreshTranscriptBlocks,
+} from "../transcript/merge.js";
 import type { TranscriptBlock } from "../transcript/model.js";
 import { appendReasoningTail } from "../transcript/reasoning.js";
 import type { SurfaceAction } from "./actions.js";
@@ -157,7 +161,8 @@ function reduceEvent(state: SurfaceState, event: EventEnvelope): SurfaceState {
       const operation = state.active_operation;
       if (
         operation?.status !== "active" ||
-        operation.turn?.status === "active"
+        operation.turn?.status === "active" ||
+        operation.direct_tool !== undefined
       ) {
         return fatal(
           next,
@@ -207,7 +212,30 @@ function reduceEvent(state: SurfaceState, event: EventEnvelope): SurfaceState {
     }
     case "tool.started": {
       const payload = event.payload;
-      const turn = state.active_operation?.turn;
+      const operation = state.active_operation;
+      const turn = operation?.turn;
+      if (
+        !turn &&
+        operation?.status === "active" &&
+        operation.id === event.operation_id &&
+        event.thread_id &&
+        !event.turn_id &&
+        payload.tool_name === "execute" &&
+        !operation.direct_tool &&
+        (!state.thread || state.thread.view.thread.id === event.thread_id)
+      ) {
+        return {
+          ...next,
+          active_operation: {
+            ...operation,
+            direct_tool: {
+              call_id: payload.call_id,
+              thread_id: event.thread_id,
+              finished: false,
+            },
+          },
+        };
+      }
       if (
         !turn ||
         turn.timeline.some(
@@ -241,6 +269,26 @@ function reduceEvent(state: SurfaceState, event: EventEnvelope): SurfaceState {
     case "tool.failed":
     case "tool.cancelled": {
       const payload = event.payload;
+      const operation = state.active_operation;
+      const direct = operation?.direct_tool;
+      if (
+        operation?.status === "active" &&
+        operation.id === event.operation_id &&
+        direct &&
+        !direct.finished &&
+        direct.call_id === payload.call_id &&
+        direct.thread_id === event.thread_id &&
+        !event.turn_id &&
+        payload.tool_name === "execute"
+      ) {
+        return {
+          ...next,
+          active_operation: {
+            ...operation,
+            direct_tool: { ...direct, finished: true },
+          },
+        };
+      }
       const current = state.active_operation?.turn?.timeline.find(
         (item) => item.kind === "tool" && item.call_id === payload.call_id,
       );
@@ -380,6 +428,12 @@ function reconcileTranscript(
   action: Extract<SurfaceAction, { readonly type: "transcript.reconciled" }>,
 ): SurfaceState {
   const operationId = action.operation_id;
+  if (
+    action.thread &&
+    state.thread &&
+    action.thread.view.thread.id !== state.thread.view.thread.id
+  )
+    return state;
   let base = state;
   if (
     state.active_operation?.id === operationId &&
@@ -401,7 +455,7 @@ function reconcileTranscript(
     warnings: base.warnings.filter(
       (warning) => warning.operation_id !== operationId,
     ),
-    committed_transcript: mergeTranscriptBlocks(
+    committed_transcript: refreshTranscriptBlocks(
       base.committed_transcript ?? [],
       action.blocks,
     ),
@@ -424,7 +478,35 @@ export function surfaceReducer(
     case "hydrate.application":
       return { ...state, application: action.application };
     case "hydrate.thread":
-      return { ...state, thread: action.thread };
+      return {
+        ...state,
+        thread: action.thread,
+        committed_transcript: hydrateThreadPage(action.thread).blocks,
+      };
+    case "thread.change.updated": {
+      if (!state.thread) return state;
+      const update = <
+        T extends {
+          readonly change_set_id: string;
+          readonly lifecycle: string;
+        },
+      >(
+        change: T,
+      ): T =>
+        change.change_set_id === action.change_set_id
+          ? { ...change, lifecycle: action.lifecycle }
+          : change;
+      return {
+        ...state,
+        thread: {
+          ...state.thread,
+          change_sets: state.thread.change_sets.map(update),
+        },
+        committed_transcript: (
+          state.committed_transcript ?? hydrateThreadPage(state.thread).blocks
+        ).map((block) => (block.kind === "change" ? update(block) : block)),
+      };
+    }
     case "thread.replaced":
       return {
         connection: state.connection,

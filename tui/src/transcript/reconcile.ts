@@ -2,9 +2,10 @@ import type { MethodValue } from "../protocol/index.js";
 import type {
   LiveTranscriptProjection,
   TerminalTurnReconciliation,
-  ToolItem,
   TranscriptBlock,
 } from "./model.js";
+
+import { indexEvidence, durableToolItem, terminalNotice } from "./durable.js";
 
 type AssistantEntry = Extract<
   MethodValue["thread.read"]["view"]["entries"][number],
@@ -27,15 +28,19 @@ export function reconcileTerminalTurn(
       "Terminal reconciliation requires Operation and Turn identities.",
     );
   }
+  const owner = `turn:${live.turn_id}`;
+  const evidence = indexEvidence(page).get(owner);
   const failure = validateDurableTurn(live, page);
   if (failure) {
     return {
       operation_id: live.operation_id,
       turn_id: live.turn_id,
       blocks: [
-        ...live.blocks,
+        ...live.blocks.map((block) => ({ ...block, owner })),
+        ...(evidence?.changes ?? []),
         {
           key: `reconcile:error:${live.operation_id ?? live.turn_id ?? "unknown"}`,
+          owner,
           kind: "error",
           code: "transcript_not_reconciled",
           message: failure.message,
@@ -51,11 +56,7 @@ export function reconcileTerminalTurn(
       entry.id === turn?.assistant_entry_id &&
       entry.kind === "assistant_message",
   );
-  const durableTools = new Map(
-    page.view.tool_activities
-      .filter((tool) => tool.turn_id === live.turn_id)
-      .map((tool) => [tool.call_id, tool]),
-  );
+  const durableTools = new Map(evidence?.tools);
   const liveAssistantText = live.blocks
     .filter((block) => block.kind === "assistant")
     .map((block) => block.text)
@@ -83,6 +84,7 @@ export function reconcileTerminalTurn(
       items: block.items.map((item) => {
         const persisted = durableTools.get(item.call_id);
         if (!persisted) return item;
+        durableTools.delete(item.call_id);
         const { error_code: _oldError, ...safeLive } = item;
         void _oldError;
         return {
@@ -97,10 +99,7 @@ export function reconcileTerminalTurn(
       }),
     });
   }
-  if (
-    !activity.some((block) => block.kind === "tools") &&
-    durableTools.size > 0
-  ) {
+  if (durableTools.size > 0) {
     activity.push({
       key: `turn:${live.turn_id}:tools`,
       kind: "tools",
@@ -117,62 +116,14 @@ export function reconcileTerminalTurn(
       citations: assistantEntry.metadata.citations,
     });
   }
-  if (turn?.status === "failed" || turn?.status === "cancelled") {
-    activity.push({
-      key: `turn:${live.turn_id}:error`,
-      kind: "error",
-      code: turn.error_code ?? turn.status,
-      message: liveAssistantText
-        ? `Partial output · ${turn.termination_reason ?? turn.error_code ?? turn.status}`
-        : (turn.termination_reason ?? `Turn ${turn.status}`),
-    });
-  }
-  for (const change of page.change_sets.filter(
-    (item) => item.turn_id === live.turn_id,
-  )) {
-    if (change.changes.length === 0) continue;
-    activity.push({
-      key: `change:${change.change_set_id}`,
-      kind: "change",
-      change_set_id: change.change_set_id,
-      lifecycle: change.lifecycle,
-      changes: change.changes,
-    });
-  }
+  const notice = turn && terminalNotice(turn, Boolean(liveAssistantText));
+  if (notice) activity.push(notice);
+  activity.push(...(evidence?.changes ?? []));
   return {
     operation_id: live.operation_id,
     turn_id: live.turn_id,
-    blocks: activity,
+    blocks: activity.map((block) => ({ ...block, owner })),
   };
-}
-
-function durableToolItem(
-  tool: MethodValue["thread.read"]["view"]["tool_activities"][number],
-): ToolItem {
-  return {
-    call_id: tool.call_id,
-    name: tool.tool_name,
-    verb: toolVerb(tool.tool_name),
-    outcome: tool.outcome,
-    started_at: tool.created_at,
-    summary: tool.result_summary,
-    duration_ms: tool.duration_ms,
-    ...(tool.error_code === undefined ? {} : { error_code: tool.error_code }),
-  };
-}
-
-function toolVerb(name: string): string {
-  const known: Record<string, string> = {
-    delete: "Delete",
-    edit_file: "Edit",
-    execute: "Run",
-    glob: "Glob",
-    grep: "Grep",
-    ls: "List",
-    read_file: "Read",
-    write_file: "Write",
-  };
-  return known[name] ?? name;
 }
 
 function validateDurableTurn(
