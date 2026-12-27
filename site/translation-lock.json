@@ -30,14 +30,14 @@
     {
       "english_source": "docs/architecture/application-and-agent.md",
       "chinese_source": "docs/architecture/application-and-agent.zh-CN.md",
-      "english_sha256": "6f4b98e444c430a848b9c9480135a8592f0cb4647080beb73043d400ee60f40b",
-      "chinese_sha256": "04e0fcc6824300ea9cfbd20ab39269a82bd51ee8b984b8c5861f515cd2734d18"
+      "english_sha256": "7f44533100f356f4564b569718122e5e6af020372a515741e2b37c7bf32d3c4f",
+      "chinese_sha256": "cb05f1f036f48fe93d9b0f812d2e17d2ae9b4370c3d4f8613937cea2f8d76fed"
     },
     {
       "english_source": "docs/architecture/context-model-and-extensions.md",
       "chinese_source": "docs/architecture/context-model-and-extensions.zh-CN.md",
-      "english_sha256": "9d6c65c77ad56c1c671f7ac0a6aaeadb224373851475ac47e85616506680e4b1",
-      "chinese_sha256": "c6afbe4752a802847794d8d799ad1043e90543ed1a58a3cd764a77ef0c81c2b1"
+      "english_sha256": "4251dfd45c85a68f6dda251121031bb0bbea8da924eb1a4d2d9f8694db1b45ed",
+      "chinese_sha256": "d16b5073296e91a57ab182009e37566c523a568ee2b34637fdb43d47983bde64"
     },
     {
       "english_source": "docs/architecture/protocol-and-tui.md",

@@ -5,7 +5,7 @@ import json
 from typing import cast
 
 from langgraph.runtime import Runtime
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, ValidationError
 
 from awesome_agent.agent.budgets import (
     BudgetDecision,
@@ -17,7 +17,7 @@ from awesome_agent.agent.budgets import (
     loop_exhaustion,
     model_call_decision,
 )
-from awesome_agent.agent.context import AgentRuntimeContext, PreparedAgentContext
+from awesome_agent.agent.context import AgentRuntimeContext
 from awesome_agent.agent.finalization import (
     PostAnswerDiagnostic,
     PostAnswerFinalizationRequest,
@@ -27,6 +27,12 @@ from awesome_agent.agent.finalization import (
     validate_answer_citations,
 )
 from awesome_agent.agent.state import AgentState
+from awesome_agent.agent.window import (
+    available_tools,
+    checked_messages,
+    crossed_threshold,
+    fit_input,
+)
 from awesome_agent.core.tools import (
     ToolError,
     ToolErrorCode,
@@ -48,34 +54,10 @@ from awesome_agent.modeling import (
     ToolCall,
     ToolChoice,
     ToolChoiceMode,
-    ToolDefinition,
     ToolResultMessage,
     TurnCompleted,
     TurnFailed,
 )
-
-_MESSAGES: TypeAdapter[tuple[ModelMessage, ...]] = TypeAdapter(tuple[ModelMessage, ...])
-
-
-async def _record_context(
-    context: AgentRuntimeContext, prepared: PreparedAgentContext, *, compressed: bool
-) -> None:
-    await context.context_snapshot_recorder(prepared.manifest)
-    await context.event_projector.project_context(
-        source_count=len(prepared.manifest),
-        estimated_tokens=prepared.estimated_input_tokens,
-        compressed=compressed,
-    )
-    if prepared.omitted_history_entries:
-        span = prepared.omitted_history_span
-        detail = f" within sequences {span[0]}-{span[1]}" if span else ""
-        await context.event_projector.project_warning(
-            code="context_history_omitted",
-            message=(
-                f"Omitted {prepared.omitted_history_entries} history entries{detail} "
-                "to fit the input limit. Restate any essential constraints."
-            ),
-        )
 
 
 async def prepare_context(
@@ -87,15 +69,14 @@ async def prepare_context(
     context = _context(runtime)
     prepared = await context.context_builder(state)
     updated = _copy(state)
-    updated["messages"] = [_message_dict(message) for message in prepared.messages]
-    updated["context_manifest"] = list(prepared.manifest)
-    updated["context_estimated_tokens"] = prepared.estimated_input_tokens
-    updated["context_effective_limit"] = prepared.effective_input_limit
-    updated["compression_requested"] = prepared.compression_recommended
-    updated["compression_reason"] = (
-        "automatic" if prepared.compression_recommended else None
-    )
-    await _record_context(context, prepared, compressed=False)
+    total = await fit_input(updated, context, prepared=prepared)
+    if total is not None:
+        recommended = prepared.compression_recommended or (
+            context.compression_threshold is not None
+            and total >= context.compression_threshold
+        )
+        updated["compression_requested"] = recommended
+        updated["compression_reason"] = "automatic" if recommended else None
     return updated
 
 
@@ -154,12 +135,7 @@ async def compress_context(
     updated["compression_requested"] = False
     updated["compression_reason"] = None
     if result.completed and result.prepared is not None:
-        prepared = result.prepared
-        updated["messages"] = [_message_dict(message) for message in prepared.messages]
-        updated["context_manifest"] = list(prepared.manifest)
-        updated["context_estimated_tokens"] = prepared.estimated_input_tokens
-        updated["context_effective_limit"] = prepared.effective_input_limit
-        await _record_context(context, prepared, compressed=True)
+        await fit_input(updated, context, prepared=result.prepared, compressed=True)
         return updated
     error_code = result.error_code or "compression_unavailable"
     if (
@@ -189,7 +165,7 @@ async def call_model(
     decision = model_call_decision(
         updated,
         context.budget,
-        tools_requested=bool(context.tool_catalog()),
+        tools_requested=True,
     )
     if exhaustion is not None and updated["model_calls"] < context.budget.model_calls:
         decision = BudgetDecision(
@@ -206,20 +182,12 @@ async def call_model(
         return updated
     if decision.reserved_final:
         updated["termination_reason"] = exhaustion or "budget_final_response"
-    tools = (
-        tuple(
-            ToolDefinition(
-                name=spec.name,
-                description=spec.description,
-                input_schema=spec.input_schema,
-            )
-            for spec in context.tool_catalog()
-        )
-        if decision.tools_enabled
-        else ()
-    )
+    tools = available_tools(updated, context) if decision.tools_enabled else ()
+    messages = await checked_messages(updated, context, tools)
+    if messages is None:
+        return updated
     request = ModelRequest(
-        messages=_MESSAGES.validate_python(updated["messages"]),
+        messages=messages,
         tools=tools,
         tool_choice=ToolChoice(
             mode=(ToolChoiceMode.AUTO if tools else ToolChoiceMode.NONE)
@@ -332,6 +300,8 @@ async def call_model(
     if not turn.assistant.tool_calls:
         updated["final_answer"] = turn.assistant.content
         updated["termination_reason"] = turn.stop_reason.value
+    else:
+        await fit_input(updated, context)
     return updated
 
 
@@ -410,6 +380,15 @@ async def execute_one_tool(
         (observation,)
     )
     updated["next_tool_index"] += 1
+    total = await fit_input(updated, context)
+    if (
+        total is not None
+        and updated["next_tool_index"] == len(updated["pending_tool_calls"])
+        and updated["termination_reason"] is None
+        and crossed_threshold(updated, context, total)
+    ):
+        updated["compression_requested"] = True
+        updated["compression_reason"] = "automatic"
     return updated
 
 
@@ -540,6 +519,8 @@ def route_after_model(state: AgentState) -> str:
 
 
 def route_after_prepare(state: AgentState) -> str:
+    if state["termination_reason"] == "context_unrecoverable":
+        return "finalize"
     return "compress_context" if state["compression_requested"] else "call_model"
 
 
@@ -548,6 +529,10 @@ def route_after_compression(state: AgentState) -> str:
 
 
 def route_after_tool(state: AgentState) -> str:
+    if state["termination_reason"] == "context_unrecoverable":
+        return "finalize"
+    if state["compression_requested"]:
+        return "compress_context"
     if state["next_tool_index"] < len(state["pending_tool_calls"]):
         return "execute_one_tool"
     return "call_model"

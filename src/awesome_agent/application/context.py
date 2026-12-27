@@ -10,7 +10,12 @@ from typing import Literal, cast
 
 from pydantic import JsonValue, TypeAdapter
 
-from awesome_agent.agent import AgentCompressionResult, AgentState, PreparedAgentContext
+from awesome_agent.agent import (
+    AgentCompressionResult,
+    AgentState,
+    PreparedAgentContext,
+    deliverable_answer,
+)
 from awesome_agent.application.command_results import (
     CommandOutcome,
     CompactCommandPayload,
@@ -485,16 +490,8 @@ class ApplicationContextService:
                     error_code="compression_conflict",
                 )
             try:
-                base = (
-                    await self.build(
-                        state,
-                        reserved_input_tokens=reserved_input_tokens,
-                    )
-                    if state["turn_id"] in self._captures
-                    else await self._build_from_frozen(
-                        state,
-                        reserved_input_tokens=reserved_input_tokens,
-                    )
+                base = await self._build_from_frozen(
+                    state, reserved_input_tokens=reserved_input_tokens
                 )
                 prepared = _append_tool_tail(base, tool_tail)
             except ContextOverflow:
@@ -517,6 +514,26 @@ class ApplicationContextService:
             error_code=result.error_code,
         )
 
+    async def rebalance(
+        self, state: AgentState, tool_tokens: int
+    ) -> PreparedAgentContext | None:
+        """Reallocate history locally without replaying or making a model request."""
+        try:
+            tail = _active_turn_tool_tail(state)
+            if (
+                not state["model_calls"]
+                and not tail
+                and state["turn_id"] in self._captures
+            ):
+                # The initial manifest hasn't been published. Recall is cached per Turn.
+                return await self.build(state, reserved_input_tokens=tool_tokens)
+            base = await self._build_from_frozen(
+                state, reserved_input_tokens=tool_tokens + estimate_messages(tail)
+            )
+            return _append_tool_tail(base, tail)
+        except (ContextOverflow, ValueError):
+            return None
+
     async def _build_from_frozen(
         self,
         state: AgentState,
@@ -525,46 +542,34 @@ class ApplicationContextService:
     ) -> PreparedAgentContext:
         view = await self._conversation.read_thread(state["thread_id"])
         turn = next(item for item in view.turns if item.id == state["turn_id"])
-        sources = _history_sources(view, turn)
-        for raw_manifest, raw_message in zip(
-            state["context_manifest"],
-            state["messages"],
-            strict=False,
-        ):
-            try:
-                manifest = ContextManifestItem.model_validate(raw_manifest)
-            except ValueError:
-                continue
-            kind = manifest.kind
-            if kind not in _FROZEN_KINDS:
-                continue
-            message = _MODEL_MESSAGE.validate_python(raw_message)
-            content = message.content
-            if content.startswith("[") and "\n" in content:
-                content = content.split("\n", 1)[1]
-            role = (
-                message.role
-                if message.role in {"system", "user", "assistant"}
-                else "user"
-            )
-            sources.append(
-                ContextSource(
-                    kind=kind,
-                    source_id=manifest.source_id,
-                    content=content,
-                    role=cast(Literal["system", "user", "assistant"], role),
-                    mandatory=kind in _FROZEN_MANDATORY_KINDS,
-                    skill_identities=manifest.skill_identities,
-                    legacy_skill_identity_missing=(
-                        kind is ContextSourceKind.SKILL
-                        and not manifest.skill_identities
-                    ),
+        # Fixed sources include the exact previously selected memory slices.
+        # Reapplying a percentage cap here would change their hashes on recovery.
+        fixed: list[tuple[ContextManifestItem, ModelMessage]] = []
+        for index, raw in enumerate(state["context_manifest"]):
+            item = ContextManifestItem.model_validate(raw)
+            if item.kind in _FROZEN_KINDS:
+                fixed.append(
+                    (item, _MODEL_MESSAGE.validate_python(state["messages"][index]))
                 )
-            )
-        return await self._prepare_sources(
-            sources,
+        fixed_tokens = estimate_messages(tuple(message for _, message in fixed))
+        history = await self._prepare_sources(
+            _history_sources(view, turn),
             total_context_tokens=turn.budgets.total_context_tokens,
-            reserved_input_tokens=reserved_input_tokens,
+            reserved_input_tokens=reserved_input_tokens + fixed_tokens,
+        )
+        merged = fixed + [
+            (ContextManifestItem.model_validate(raw), message)
+            for raw, message in zip(history.manifest, history.messages, strict=True)
+        ]
+        merged.sort(key=lambda pair: _frozen_source_order(pair[0]))
+        return replace(
+            history,
+            messages=tuple(message for _, message in merged),
+            manifest=tuple(
+                item.model_copy(update={"order": index}).model_dump(mode="json")
+                for index, (item, _) in enumerate(merged)
+            ),
+            estimated_input_tokens=history.estimated_input_tokens + fixed_tokens,
         )
 
     async def compact_thread(
@@ -880,6 +885,15 @@ def frozen_context_snapshot_is_valid(
     except ValueError:
         return False
     estimated_tokens += estimate_messages(tool_tail)
+    # A complete answer is output. It will never be sent back as input this Turn.
+    output_tokens = 0
+    if (
+        deliverable_answer(state) is not None
+        and tool_tail
+        and isinstance(tool_tail[-1], AssistantMessage)
+        and not tool_tail[-1].tool_calls
+    ):
+        output_tokens = estimate_messages((tool_tail[-1],))
     return (
         current_input_count == 1
         and product_instructions_count == 1
@@ -889,7 +903,7 @@ def frozen_context_snapshot_is_valid(
             allow_legacy=allow_legacy_skill_snapshot,
         )
         and estimated_tokens == state["context_estimated_tokens"]
-        and estimated_tokens <= state["context_effective_limit"]
+        and estimated_tokens - output_tokens <= state["context_effective_limit"]
     )
 
 

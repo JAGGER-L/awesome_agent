@@ -6,7 +6,7 @@ from math import floor
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from awesome_agent.modeling import ModelMessage
+from awesome_agent.modeling import ModelMessage, ToolDefinition
 
 OUTPUT_RESERVE_TOKENS = 32_768
 SAFETY_RESERVE_FRACTION = 0.10
@@ -64,7 +64,7 @@ def estimate_text(text: str) -> int:
     )
 
 
-def estimate_messages(messages: tuple[ModelMessage, ...]) -> int:
+def estimate_messages(messages: tuple[ModelMessage | ToolDefinition, ...]) -> int:
     return sum(
         estimate_text(message.model_dump_json()) + _MESSAGE_OVERHEAD
         for message in messages

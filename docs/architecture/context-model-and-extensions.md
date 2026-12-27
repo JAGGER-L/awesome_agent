@@ -69,6 +69,16 @@ effective input budget reserves output capacity and applies a compression
 threshold in `context/tokens.py`. Exact tokenization remains an estimate, so the
 system leaves margin rather than claiming provider-perfect counts.
 
+Before each model request the Agent adds the estimated cost of just the tool
+definitions it offers. A reserved answer with tools disabled adds zero.
+Checkpoints keep their message-only estimates. The Agent checks capacity when
+a call batch arrives and after each observation. It can refit optional history
+locally, preserving frozen sources and the complete tool chain. If required
+content still cannot fit, execution stops with `context_unrecoverable` before the
+next tool or model call. A batch crossing the threshold can request compression
+after its last result. Recovery verifies the same message estimate. A terminal
+answer is output and needs no further input allocation.
+
 Long-term memory is optional and receives at most the smaller of 16,384 tokens
 or 10% of the effective input limit. That allocation is split:
 

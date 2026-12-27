@@ -338,6 +338,21 @@ async def test_small_window_keeps_latest_complete_turn_and_reports_omissions(
         thread.id, provider="deepseek", model=turn.model
     )
     assert not compacted.attempted and gateway.calls == 0
+    # The terminal answer consumes output space, never a second input window.
+    answer = AssistantMessage(content="字" * 1600)
+    state["context_manifest"] = list(prepared.manifest)
+    state["messages"] = [
+        m.model_dump(mode="json") for m in (*prepared.messages, answer)
+    ]
+    state["context_effective_limit"] = prepared.effective_input_limit
+    state["context_estimated_tokens"] = estimate_messages((*prepared.messages, answer))
+    state["termination_reason"] = "completed"
+    state["final_answer"] = answer.content
+    persisted = turn.model_copy(update={"context_manifest": prepared.manifest})
+    view = await conversation.read_thread(thread.id)
+    assert context.validate_frozen_snapshot(state, turn=persisted, view=view)
+    state["final_answer"] = None
+    assert not context.validate_frozen_snapshot(state, turn=persisted, view=view)
 
 
 @pytest.mark.asyncio
@@ -722,12 +737,16 @@ async def test_restart_compression_uses_frozen_sources_without_external_reads(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("size", "restart"), [(1, False), (2, False), (2, True)])
+@pytest.mark.parametrize(
+    ("size", "restart", "pressure"),
+    [(1, False, False), (2, False, False), (2, True, False), (2, True, True)],
+)
 async def test_graph_compresses_consumed_batch_without_replay(
     tmp_path: Path,
     application_database: ApplicationSQLite,
     size: int,
     restart: bool,
+    pressure: bool,
 ) -> None:
     workspace = resolve_workspace(tmp_path)
     conversation = ConversationService(
@@ -736,7 +755,14 @@ async def test_graph_compresses_consumed_batch_without_replay(
     thread = await conversation.create_thread(workspace.key)
     await _complete_turns(conversation, thread.id, 5)
     turn = await conversation.begin_turn(
-        thread.id, "inspect", _config(), client_message_id="client_batch"
+        thread.id,
+        "inspect",
+        _config().model_copy(
+            update={"budgets": BudgetConfig(total_context_tokens=38000)}
+        )
+        if pressure
+        else _config(),
+        client_message_id="client_batch",
     )
     calls = tuple(
         ToolCall(call_id=f"call_{i}", name="read_file", arguments_json="{}")
@@ -750,7 +776,7 @@ async def test_graph_compresses_consumed_batch_without_replay(
         selected: object, request: ModelRequest
     ) -> AsyncIterator[GatewayEvent]:
         requests.append(request)
-        if len(requests) == 2:
+        if not pressure and len(requests) == 2:
             yield TurnFailed(
                 error=ModelErrorInfo(
                     code=ModelErrorCode.CONTEXT_LENGTH,
@@ -778,7 +804,7 @@ async def test_graph_compresses_consumed_batch_without_replay(
             call_id=request.call_id,
             tool_name=request.tool_name,
             status=ToolStatus.SUCCESS,
-            content=f"read {request.call_id}",
+            content="读" * 440 if pressure else f"read {request.call_id}",
         )
 
     async def record(manifest: tuple[dict[str, Any], ...]) -> None:
@@ -816,6 +842,8 @@ async def test_graph_compresses_consumed_batch_without_replay(
             event_projector=AsyncMock(),
             context_builder=context.build,
             compressor=context,
+            rebalance_context=context.rebalance,
+            compression_threshold=1145 if pressure else None,
             context_snapshot_recorder=record,
             budget=TurnBudget(),
             monotonic=lambda: 0.0,
@@ -847,6 +875,10 @@ async def test_graph_compresses_consumed_batch_without_replay(
         async with sqlite_checkpoint_saver(checkpoints) as saver:
             before = await LangGraphCheckpointStore(saver).latest_state(turn.id)
             assert before is not None
+            if pressure:
+                assert before["compression_reason"] == "automatic"
+                assert before["context_estimated_tokens"] <= 1432
+                assert len(before["context_manifest"]) < len(requests[0].messages)
             view = await conversation.read_thread(thread.id)
             persisted = next(item for item in view.turns if item.id == turn.id)
             assert context.validate_frozen_snapshot(before, turn=persisted, view=view)
@@ -871,8 +903,18 @@ async def test_graph_compresses_consumed_batch_without_replay(
             )
     assert result["final_answer"] == "done"
     assert result["compressions"] == summary.calls == 1
-    assert len(requests) == 3
-    assert requests[1].messages[-size - 1 :] == requests[2].messages[-size - 1 :]
+    if pressure:
+        assert len(requests) == 2
+        assert all(
+            estimate_messages((*request.messages, *request.tools)) <= 1432
+            for request in requests
+        )
+        assert [message.content for message in requests[-1].messages[-size:]] == [
+            "读" * 440
+        ] * size
+    else:
+        assert len(requests) == 3
+        assert requests[1].messages[-size - 1 :] == requests[2].messages[-size - 1 :]
     assert executed == [call.call_id for call in calls]
     assert result["pending_tool_calls"] == []
     assert result["next_tool_index"] == 0

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -347,6 +348,74 @@ async def test_final_text_completes_without_tools() -> None:
     assert result["final_answer"] == "done"
     assert result["termination_reason"] == "completed"
     assert result["model_calls"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("budget_final", [False, True])
+async def test_request_budget_includes_only_tools_actually_offered(
+    budget_final: bool,
+) -> None:
+    gateway = FakeGateway(((_completed("done"),),))
+    current = UserMessage(content="inspect")
+
+    async def build(state: object) -> PreparedAgentContext:
+        return PreparedAgentContext(
+            messages=(current,),
+            manifest=({},),
+            estimated_input_tokens=estimate_messages((current,)),
+            effective_input_limit=estimate_messages((current,)),
+        )
+
+    runtime = replace(
+        _runtime(gateway, budget=TurnBudget(model_calls=1 if budget_final else 3)),
+        context_builder=build,
+    )
+    result = await _invoke(runtime)
+    if budget_final:
+        assert result["final_answer"] == "done" and gateway.requests[0].tools == ()
+    else:
+        assert not gateway.requests and result["model_calls"] == 0
+        assert result["termination_reason"] == "context_unrecoverable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calls", [1, 2])
+async def test_oversized_tool_result_stops_before_more_tools_or_model(
+    calls: int,
+) -> None:
+    batch = tuple(
+        ToolCall(call_id=f"call_{i}", name="read_file", arguments_json="{}")
+        for i in range(calls)
+    )
+    gateway = FakeGateway(
+        ((_completed("", tool_calls=batch),), (_completed("unreachable"),))
+    )
+    executor = FakeExecutor(
+        (
+            ToolResult(
+                call_id="call_0",
+                tool_name="read_file",
+                content="字" * 4_000,
+                status=ToolStatus.SUCCESS,
+            ),
+        )
+    )
+    current = UserMessage(content="inspect")
+
+    async def build(state: object) -> PreparedAgentContext:
+        return PreparedAgentContext(
+            messages=(current,),
+            manifest=({},),
+            estimated_input_tokens=estimate_messages((current,)),
+            effective_input_limit=1000,
+        )
+
+    result = await _invoke(replace(_runtime(gateway, executor), context_builder=build))
+    assert len(executor.requests) == 1
+    assert len(gateway.requests) == 1
+    assert result["termination_reason"] == "context_unrecoverable"
+    assert result["tool_results"][0]["content"] == "字" * 4_000
+    assert result["final_answer"] is None
 
 
 @pytest.mark.asyncio

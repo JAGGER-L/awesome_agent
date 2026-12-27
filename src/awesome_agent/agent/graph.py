@@ -38,6 +38,7 @@ def compile_agent_graph(
         "prepare_context",
         route_after_prepare,
         {
+            "finalize": "finalize",
             "compress_context": "compress_context",
             "call_model": "call_model",
         },
@@ -60,6 +61,8 @@ def compile_agent_graph(
         "execute_one_tool",
         route_after_tool,
         {
+            "finalize": "finalize",
+            "compress_context": "compress_context",
             "execute_one_tool": "execute_one_tool",
             "call_model": "call_model",
         },

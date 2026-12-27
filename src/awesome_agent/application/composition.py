@@ -2708,6 +2708,10 @@ class _LocalApplicationBackend:
                     ),
                     monotonic=active_clock,
                     context_token_estimator=estimate_messages,
+                    compression_threshold=calculate_context_budget(
+                        budgets.total_context_tokens, budgets.total_context_tokens
+                    ).compression_threshold,
+                    rebalance_context=context_service.rebalance,
                     compressor=context_service,
                     current_user_text=await context_service.runtime_current_input(turn),
                     context_snapshot_recorder=record_context_snapshot,

@@ -24,6 +24,7 @@ from awesome_agent.modeling import (
     ModelGateway,
     ModelMessage,
     ModelUsage,
+    ToolDefinition,
 )
 
 
@@ -104,7 +105,11 @@ class AgentRuntimeContext:
     context_builder: AgentContextBuilder
     budget: TurnBudget
     monotonic: Callable[[], float]
-    context_token_estimator: Callable[[tuple[ModelMessage, ...]], int]
+    context_token_estimator: Callable[[tuple[ModelMessage | ToolDefinition, ...]], int]
+    compression_threshold: int | None = None
+    rebalance_context: (
+        Callable[[AgentState, int], Awaitable[PreparedAgentContext | None]] | None
+    ) = None
     current_user_text: str = ""
     context_snapshot_recorder: Callable[
         [tuple[dict[str, JsonValue], ...]],
