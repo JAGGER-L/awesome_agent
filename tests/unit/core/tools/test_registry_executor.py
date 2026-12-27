@@ -174,7 +174,10 @@ async def test_outbound_preview_is_approval_only_and_omits_raw_web_arguments(
     assert "Tavily" in approval.prompt
     assert "private-marker" not in str(approval) and "private-path" not in str(approval)
     if fetch:
-        assert "example.com" in approval.prompt and "1 query" in approval.prompt
+        preview = approval.prompt.partition(" for host ")[2]
+        host, _, details = preview.partition(" with ")
+        assert host == "example.com"
+        assert details.startswith("1 query field")
         assert "URL" in approval.prompt and "characters" in approval.prompt
     else:
         assert "14 characters" in approval.prompt and "3 results" in approval.prompt
