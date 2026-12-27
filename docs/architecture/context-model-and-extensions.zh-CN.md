@@ -175,6 +175,11 @@ Application 状态。Candidate retirement 会关闭内部持有的 client；注�
 模型 Turn。一旦文本、reasoning 或工具调用已经可见，透明重放会复制可观察工作，因此
 被禁止。
 
+受管客户端禁用 SDK 重试。网关从 0.5 秒开始指数退避，至少等待有效的 Retry-After
+指定时间（秒数或 HTTP 日期，备选 Retry-After-Ms）。若提示超过默认 8 秒的单次等待
+上限，网关立即返回失败。图或压缩器可在重试事件处停止，避免继续等待和发送。
+重试计数反映本地尝试，不能证明提供商已收到请求或已扣费。
+
 Catalog 只描述受支持模型，不构造 client。具体 factory 与 adapter dispatch 仍位于
 `providers/`，显式保留官方 endpoint `https://api.deepseek.com`、
 `https://api.moonshot.cn/v1` 与 `https://api.moonshot.ai/v1`。这不是 provider registry 或

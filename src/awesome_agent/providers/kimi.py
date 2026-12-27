@@ -79,6 +79,7 @@ class KimiProvider:
             api_key=api_key,
             base_url=KIMI_OFFICIAL_BASE_URLS[resolved_region],
             timeout=timeout_seconds,
+            max_retries=0,
         )
 
     async def stream(

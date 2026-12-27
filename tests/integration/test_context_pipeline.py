@@ -53,10 +53,13 @@ from awesome_agent.modeling import (
     GatewayEvent,
     ModelErrorCode,
     ModelErrorInfo,
+    ModelGateway,
     ModelIdentitySnapshot,
     ModelMessage,
     ModelRequest,
+    ModelStreamEvent,
     ModelTurn,
+    RetryPolicy,
     StopReason,
     ToolCall,
     ToolResultMessage,
@@ -918,6 +921,88 @@ async def test_graph_compresses_consumed_batch_without_replay(
     assert executed == [call.call_id for call in calls]
     assert result["pending_tool_calls"] == []
     assert result["next_tool_index"] == 0
+
+
+@pytest.mark.asyncio
+async def test_generation_and_compression_share_retries_before_next_send(
+    tmp_path: Path, application_database: ApplicationSQLite
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    await _complete_turns(conversation, thread.id, 5)
+    turn = await conversation.begin_turn(
+        thread.id, "inspect", _config(), client_message_id="client_retry"
+    )
+    requests: list[ModelRequest] = []
+    pause = AsyncMock()
+
+    async def send(request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        requests.append(request)
+        if len(requests) == 4:
+            yield TurnCompleted(turn=await SummaryGateway().complete(None, request))
+            return
+        over = len(requests) == 2
+        yield TurnFailed(
+            error=ModelErrorInfo(
+                provider="deepseek",
+                code=ModelErrorCode.CONTEXT_LENGTH
+                if over
+                else ModelErrorCode.TRANSIENT,
+                message="too long" if over else "temporary",
+                retryable=not over,
+            )
+        )
+
+    gateway = ModelGateway(
+        {"deepseek": cast(Any, SimpleNamespace(provider_id="deepseek", stream=send))},
+        retry_policy=RetryPolicy(max_retries=2),
+        sleeper=pause,
+    )
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(gateway),
+        configured_total_tokens=262144,
+        model_context_limit=262144,
+        product_instructions="policy",
+    )
+    context.prepare_turn(turn, "inspect")
+    initial = new_agent_state(
+        thread_id=thread.id,
+        turn_id=turn.id,
+        workspace_key=workspace.key,
+        provider=turn.provider,
+        model=turn.model,
+        thinking_enabled=turn.thinking_enabled,
+    )
+    runtime = AgentRuntimeContext(
+        gateway=gateway,
+        executor=AsyncMock(),
+        tool_catalog=lambda: (),
+        tool_context_factory=AsyncMock(),
+        event_projector=AsyncMock(),
+        context_builder=context.build,
+        compressor=context,
+        budget=TurnBudget(provider_retries=2),
+        monotonic=lambda: 0.0,
+        context_token_estimator=estimate_messages,
+    )
+    async with sqlite_checkpoint_saver(tmp_path / "graph.db") as saver:
+        result = await compile_agent_graph(saver).ainvoke(
+            initial,
+            config={"configurable": {"thread_id": turn.id}},
+            context=runtime,
+        )
+    assert requests[0] == requests[1] and requests[2] == requests[3]
+    assert requests[1] != requests[2]
+    assert result["compressions"] == 1
+    assert result["provider_retries"] == pause.await_count == 2
+    assert result["model_calls"] == len(requests) == 5
+    assert result["termination_reason"] == "provider_retry_budget_exhausted"
 
 
 @pytest.mark.asyncio

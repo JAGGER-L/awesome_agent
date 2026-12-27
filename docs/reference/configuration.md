@@ -146,7 +146,7 @@ ownership and backup guidance.
 | --- | ---: | ---: | --- |
 | `model_calls` | 32 | 1–256 | Provider calls in one Turn, including compression/distillation calls where applicable |
 | `tool_calls` | 64 | 1–512 | Tool calls in one Turn |
-| `provider_retries` | 2 | 0–6 | Retries after the first Provider attempt |
+| `provider_retries` | 2 | 0–6 | Additional attempts shared across generation, compression and distillation in one Turn |
 | `compressions` | 2 | 0–10 | Context compression passes in one Turn |
 | `active_execution_seconds` | 1,800 | 1–21,600 | Active foreground execution time for one Turn |
 | `total_context_tokens` | 262,144 | any positive integer | Requested total context budget before the model profile and input allocation reduce it |
@@ -155,7 +155,11 @@ ownership and backup guidance.
 A budget is a circuit breaker, not a target. A Turn may finish far below it.
 `total_context_tokens` is capped again by the selected model profile; the Context
 Builder reserves output/headroom before allocating effective input. Provider
-retries do not make non-idempotent tools repeat.
+retries do not make non-idempotent tools repeat. Each retry also counts toward
+`model_calls`. Set `provider_retries: 0` for one attempt per request. Managed
+SDK clients perform no internal retries. Checking a model credential is a
+separate single request with a default 10-second timeout and up to 5 seconds
+for client cleanup.
 
 ### `web`
 

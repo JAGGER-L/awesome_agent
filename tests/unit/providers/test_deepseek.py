@@ -443,3 +443,37 @@ async def test_sdk_errors_are_classified_without_provider_body(
     assert failed.error.code is code
     assert failed.error.retryable is retryable
     assert "secret body" not in failed.error.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("header", "value", "delay"),
+    [
+        ("Retry-After", "not-a-delay", None),
+        ("Retry-After", "Inf", None),
+        ("Retry-After", "-1", None),
+        ("Retry-After", "12" * 70, None),
+        ("Retry-After", "Sun, 06 Nov 1994 08:49:37 GMT", None),
+        ("Retry-After", "Fri, 01 Jan 2100 00:00:00 GMT", "future"),
+        ("Retry-After-Ms", "2500", 2.5),
+    ],
+)
+async def test_retry_hint_retains_only_valid_delays(
+    header: str, value: str, delay: float | str | None
+) -> None:
+    response = _response(429)
+    response.headers[header] = value
+    error = openai.RateLimitError("secret body", response=response, body=None)
+    provider = DeepSeekProvider(
+        api_key="test",
+        model="deepseek/deepseek-v4-flash",
+        client=_client(AsyncMock(side_effect=error)),
+    )
+    events = await _events(provider, _request())
+    failure = next(event for event in events if isinstance(event, TurnFailed))
+    seconds = failure.error.retry_after_seconds
+    if delay == "future":
+        assert seconds is not None and seconds > 8
+    else:
+        assert seconds == delay
+    assert "secret body" not in failure.model_dump_json()

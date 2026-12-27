@@ -36,8 +36,8 @@
     {
       "english_source": "docs/architecture/context-model-and-extensions.md",
       "chinese_source": "docs/architecture/context-model-and-extensions.zh-CN.md",
-      "english_sha256": "4251dfd45c85a68f6dda251121031bb0bbea8da924eb1a4d2d9f8694db1b45ed",
-      "chinese_sha256": "d16b5073296e91a57ab182009e37566c523a568ee2b34637fdb43d47983bde64"
+      "english_sha256": "331cec1ec3b2cf772364558b02a7f99382758b942563bce8013c13c1767c2430",
+      "chinese_sha256": "f747b321ad89cc28fcabc431fe6a2a8de7a78a911964ee62a0de9db8a74f2935"
     },
     {
       "english_source": "docs/architecture/protocol-and-tui.md",
@@ -198,8 +198,8 @@
     {
       "english_source": "docs/reference/configuration.md",
       "chinese_source": "docs/reference/configuration.zh-CN.md",
-      "english_sha256": "45b18d177b3c168a65ae519a199628ca25be54cb1a4915f90580be1883006691",
-      "chinese_sha256": "dcb039ab500bf2431a816fe7942772f2917a46870e1cc283efaf7cdb695c4a48"
+      "english_sha256": "a00caf474f8ba37be0bd1a080d6381a01251615d16595020eb2437ba421aa124",
+      "chinese_sha256": "5278c6e0eaf541ebc3a84038294c1f9a1c15e36a4b601ee22f6ac47a99ce7f3b"
     },
     {
       "english_source": "docs/reference/files-and-state.md",

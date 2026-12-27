@@ -53,6 +53,7 @@ class ProviderCredentialValidator:
                 else KIMI_OFFICIAL_BASE_URLS[kimi_region]
             ),
             timeout=self._timeout_seconds,
+            max_retries=0,
         )
         primary_error: BaseException | None = None
         result: CredentialValidation | None = None

@@ -131,7 +131,7 @@ Tavily key 只接受本地格式/存储验证，不经远程检查就会保存�
 | --- | ---: | ---: | --- |
 | `model_calls` | 32 | 1–256 | 一个 Turn 中的 Provider 调用，适用时包括 compression/distillation 调用 |
 | `tool_calls` | 64 | 1–512 | 一个 Turn 中的工具调用 |
-| `provider_retries` | 2 | 0–6 | 第一次 Provider 尝试之后的重试 |
+| `provider_retries` | 2 | 0–6 | 一个 Turn 内生成、压缩与记忆提炼共享的额外尝试次数 |
 | `compressions` | 2 | 0–10 | 一个 Turn 中的上下文 compression pass |
 | `active_execution_seconds` | 1,800 | 1–21,600 | 一个 Turn 的活动前台执行时间 |
 | `total_context_tokens` | 262,144 | 任意正整数 | 在 model profile 和 input allocation 进一步降低前，请求的总上下文预算 |
@@ -139,7 +139,9 @@ Tavily key 只接受本地格式/存储验证，不经远程检查就会保存�
 
 预算是 circuit breaker，不是目标。Turn 可能在远低于预算时完成。`total_context_tokens` 还会
 再次受已选 model profile 限制；Context Builder 会先预留 output/headroom，再分配有效输入。
-Provider 重试不会导致非幂等工具重复执行。
+Provider 重试不会导致非幂等工具重复执行。每次重试也占用一次 `model_calls`。设为
+`provider_retries: 0` 时每个请求只尝试一次，受管 SDK 客户端关闭内部重试。模型凭据校验
+独立发送一次请求，默认超时 10 秒，另为关闭客户端预留最多 5 秒。
 
 ### `web`
 

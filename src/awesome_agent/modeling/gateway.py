@@ -153,6 +153,12 @@ class ModelGateway:
                 self._retry_policy.base_delay_seconds * (2**retries),
                 self._retry_policy.max_delay_seconds,
             )
+            requested = retry_error.info.retry_after_seconds or 0.0
+            if requested > self._retry_policy.max_delay_seconds:
+                # Do not retry early or sleep beyond the local wait bound.
+                yield TurnFailed(error=retry_error.info)
+                return
+            delay = max(delay, requested)
             retries += 1
             yield ProviderRetrying(
                 attempt=retries + 1,

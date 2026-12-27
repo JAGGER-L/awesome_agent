@@ -78,9 +78,39 @@ async def test_validates_once_against_the_selected_provider_base_url() -> None:
             "api_key": "never-render-this",
             "base_url": "https://api.moonshot.ai/v1",
             "timeout": 3.0,
+            "max_retries": 0,
         }
     ]
     assert "never-render-this" not in result.model_dump_json()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["deepseek", "kimi"])
+async def test_credential_transient_failure_makes_one_http_attempt(
+    provider: Any,
+) -> None:
+    attempts = 0
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(
+            429,
+            headers={"retry-after-ms": "1"},
+            json={"error": {"message": "unavailable"}},
+        )
+
+    def client(**kwargs: Any) -> openai.AsyncOpenAI:
+        return openai.AsyncOpenAI(
+            **kwargs,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        )
+
+    result = await ProviderCredentialValidator(client_factory=client).validate(
+        provider, SecretStr("test"), kimi_region=KimiRegion.CN
+    )
+    assert attempts == 1
+    assert result.status == CredentialValidationStatus.UNVERIFIED
 
 
 @pytest.mark.asyncio

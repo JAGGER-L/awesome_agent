@@ -207,6 +207,13 @@ completion, reports retry events, preserves cancellation, and requires exactly
 one matching completed model Turn. Once text, reasoning, or a tool call is
 visible, transparent replay would duplicate observable work and is forbidden.
 
+Managed clients disable SDK retries. The gateway backs off from 0.5 seconds
+exponentially, waiting at least a valid Retry-After delay (seconds or HTTP
+date, with Retry-After-Ms as fallback). If the hint exceeds the default
+8-second ceiling, the failure is returned immediately. The graph or compressor
+can stop at a retry event before the next sleep and send. Retry counters are
+local attempts and cannot establish receipt or charges at the provider.
+
 The catalog describes supported models; it does not construct clients. The
 concrete factory and adapter dispatch remain in `providers/`, with the explicit
 official endpoints `https://api.deepseek.com`, `https://api.moonshot.cn/v1`,
