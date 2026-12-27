@@ -240,8 +240,8 @@
     {
       "english_source": "docs/user-guide/commands.md",
       "chinese_source": "docs/user-guide/commands.zh-CN.md",
-      "english_sha256": "ff1db376835fa2565a2c41d2176df5f79dcb60fd996447aac9a06cf3a95ac67b",
-      "chinese_sha256": "16ffb79b51efac53f9550063e4a5512e299f6164aeb268a273d6875d712ce255"
+      "english_sha256": "5b516a17cd60577f7a0050fcb7a27ac25a4f17f9593d1ba43914d20c9511a643",
+      "chinese_sha256": "062e21a9bf62b3b7591c26efd82f57cb7a411106505747b18e75a39e22679042"
     },
     {
       "english_source": "docs/user-guide/configuration.md",

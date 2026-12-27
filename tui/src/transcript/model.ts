@@ -88,6 +88,7 @@ export interface ErrorBlock extends BlockBase {
 }
 export interface OmittedHistoryBlock extends BlockBase {
   readonly kind: "omitted_history";
+  readonly before_sequence?: number;
   readonly message: string;
 }
 

@@ -145,6 +145,8 @@ Full access 需要第二次、与 Thread 绑定的确认。Memory 的显式 list
 
 ## 键盘所有权
 
+- 当前 Thread 空闲且有折叠记录时，按 Page Up 或 Ctrl+B 查看更早的历史。用上下键逐行移动，Page Up/Page Down 或 Ctrl+B/Ctrl+F 翻屏。加载中也可用 Escape 返回原草稿，读取失败可按 Enter 重试。翻页不会把历史发给模型。只有存在已保存摘要时，折叠提示才会标明摘要覆盖到的记录序号。
+
 - 输入 `/` 会打开命令候选项。Up/Down 更改选项，Tab 补全规范命令，Enter 提交一次，Escape 关闭菜单但不替换 draft。
 - 可见的 picker、Trust prompt、Approval prompt 或 Auth prompt 会拥有键盘。Up/Down 选择，Enter 确认，Escape 按相应 interaction 的定义取消或拒绝。
 - Ctrl+C 请求取消活动 Operation。收到终态事件后才恢复输入；清理失败时，错误会保持可见。

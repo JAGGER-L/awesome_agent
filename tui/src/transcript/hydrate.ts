@@ -32,11 +32,17 @@ export function reconcileDirectOperation(
 export function hydrateThreadPage(page: ThreadPage): TranscriptProjection {
   const blocks: TranscriptBlock[] = [];
   if (page.has_more) {
+    const before = page.next_before_sequence;
+    const through = page.view.summary?.covered_entry_sequence;
     blocks.push({
       key: "history:omitted",
       kind: "omitted_history",
-      message:
-        "Earlier transcript omitted · conversation summary remains available to Agent",
+      ...(before ? { before_sequence: before } : {}),
+      message: [
+        "Earlier entries folded",
+        ...(through ? [`saved summary through #${through}`] : []),
+        ...(before ? ["PgUp or Ctrl+B to read"] : []),
+      ].join(" · "),
     });
   }
 

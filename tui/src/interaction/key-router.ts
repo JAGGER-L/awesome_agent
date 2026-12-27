@@ -16,6 +16,8 @@ export interface TerminalKey {
   readonly rightArrow: boolean;
   readonly home: boolean;
   readonly end: boolean;
+  readonly pageUp: boolean;
+  readonly pageDown: boolean;
   readonly upArrow: boolean;
   readonly downArrow: boolean;
 }
@@ -37,6 +39,7 @@ export type TerminalIntent =
   | { readonly type: "secret.submit" }
   | { readonly type: "composer.edit"; readonly action: ComposerAction }
   | { readonly type: "composer.submit" }
+  | { readonly type: "history.open" }
   | { readonly type: "queue.recall" }
   | { readonly type: "details.toggle" }
   | { readonly type: "lifecycle.evaluate"; readonly input: string };
@@ -55,6 +58,8 @@ export function emptyTerminalKey(): TerminalKey {
     rightArrow: false,
     home: false,
     end: false,
+    pageUp: false,
+    pageDown: false,
     upArrow: false,
     downArrow: false,
   };
@@ -168,6 +173,8 @@ export function routeTerminalKey(
       break;
     case "composer": {
       if (state.composerSubmitting) break;
+      if (key.pageUp || (key.ctrl && input.toLowerCase() === "b"))
+        return { type: "history.open" };
       if (
         key.upArrow &&
         state.composer.value.length === 0 &&

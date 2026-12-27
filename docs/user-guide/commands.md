@@ -186,6 +186,12 @@ active stream or Tool detail.
 
 ## Keyboard Ownership
 
+- When an idle Thread shows folded entries, press Page Up or Ctrl+B to read
+  earlier history. Use Up/Down for lines and Page Up/Page Down or Ctrl+B/Ctrl+F
+  for screens. Escape returns to your draft, even while loading. Enter retries
+  a failed read. This viewer does not send history to the model. A saved
+  summary shows its last covered entry only when one exists.
+
 - Typing `/` opens command candidates. Up/Down changes selection, Tab completes
   the canonical command, Enter submits once, and Escape closes the menu without
   replacing the draft.

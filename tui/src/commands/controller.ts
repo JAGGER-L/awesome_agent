@@ -85,6 +85,14 @@ export function isOperationBusyOutcome(
 export class CommandController {
   constructor(private readonly rpc: CommandRpc) {}
 
+  async earlier(threadId: string, before: number) {
+    return await this.rpc.request("thread.read", {
+      thread_id: threadId,
+      before_sequence: before,
+      limit: 8,
+    });
+  }
+
   async submit(
     routed: RoutedInput,
     threadId: string | undefined,

@@ -29,6 +29,7 @@ import { searchCommands } from "../commands/search.js";
 import { CommandMenu } from "../components/CommandMenu.js";
 import { AuthPicker } from "../components/AuthPicker.js";
 import { Composer } from "../components/Composer.js";
+import { HistoryReader } from "./HistoryReader.js";
 import { InteractionPrompt } from "../components/InteractionPrompt.js";
 import { Picker } from "../components/Picker.js";
 import { PendingInputList } from "../components/PendingInputList.js";
@@ -716,6 +717,56 @@ export function App({
     ],
   );
 
+  const [reader, setReader] = useState<{
+    generation: number;
+    threadId: string;
+    before: number;
+  }>();
+  const historyReady =
+    ui.mode.kind === "composer" &&
+    !ui.composerSubmitting &&
+    !exiting &&
+    !cancelling &&
+    !state.pending_interaction &&
+    state.active_operation?.status !== "active" &&
+    awaitingOperationId === undefined &&
+    pendingInputs.items.length === 0 &&
+    !drainingInput;
+  const threadId = state.thread?.view.thread.id;
+  const before =
+    historic[0]?.kind === "omitted_history"
+      ? historic[0].before_sequence
+      : undefined;
+  const readerVisible =
+    reader &&
+    historyReady &&
+    reader.generation === state.thread_generation &&
+    reader.threadId === threadId &&
+    reader.before === before;
+  useEffect(() => {
+    if (reader && !readerVisible) setReader(undefined);
+  }, [reader, readerVisible]);
+
+  const openHistory = useCallback(() => {
+    if (!controller || !historyReady || !threadId || !before) {
+      dispatch({
+        type: "notice.set",
+        message: historyReady
+          ? "No earlier page available."
+          : "History is available when the thread is idle.",
+      });
+      return;
+    }
+    setReader({ generation: state.thread_generation, threadId, before });
+  }, [
+    controller,
+    historyReady,
+    threadId,
+    before,
+    state.thread_generation,
+    dispatch,
+  ]);
+
   const handleTerminalInput = useCallback(
     (input: string, key: TerminalKey) => {
       const routed = routeTerminalKey(
@@ -730,6 +781,7 @@ export function App({
         onSubmit: () => runTerminalAction(submitComposer),
         onSelect: () => runTerminalAction(selectCurrent),
         onCommandComplete: completeCommand,
+        onHistory: openHistory,
         onQueueRecall: () => {
           const recalled = pendingInputs.recallTail();
           if (!recalled) return;
@@ -773,6 +825,7 @@ export function App({
     [
       handleLifecycle,
       lifecycle,
+      openHistory,
       completeCommand,
       dispatch,
       interactions,
@@ -783,6 +836,19 @@ export function App({
       uiRef,
     ],
   );
+
+  if (readerVisible && controller && state.thread) {
+    return (
+      <HistoryReader
+        controller={controller}
+        thread={state.thread.view.thread}
+        before={reader.before}
+        columns={columns}
+        onClose={() => setReader(undefined)}
+        reportFatal={reportFatal}
+      />
+    );
+  }
 
   const inputSurface = cancelling ? null : ui.mode.kind === "approval" ? (
     <InteractionPrompt
@@ -916,6 +982,7 @@ function handleTerminalIntent(
     readonly onSubmit: () => void;
     readonly onSelect: () => void;
     readonly onCommandComplete: () => void;
+    readonly onHistory: () => void;
     readonly onQueueRecall: () => void;
     readonly onDeny: () => void;
     readonly onRecoveryExit: () => void;
@@ -971,6 +1038,9 @@ function handleTerminalIntent(
       break;
     case "composer.submit":
       handlers.onSubmit();
+      break;
+    case "history.open":
+      handlers.onHistory();
       break;
     case "queue.recall":
       handlers.onQueueRecall();

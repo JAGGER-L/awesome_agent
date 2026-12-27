@@ -1,6 +1,5 @@
 import { visibleControls } from "../layout/literal.js";
-import { graphemes } from "../composer/graphemes.js";
-import { displayWidth } from "../composer/viewport.js";
+import { wrapLiteral } from "../layout/wrap-literal.js";
 import type { PendingInteraction } from "./model.js";
 
 export function escapeAction(
@@ -30,22 +29,7 @@ export function approvalPages(
     fields.push(visibleControls(JSON.stringify(interaction.target)));
   }
   const columns = Math.max(2, width - 6);
-  const rows: string[] = [];
-  for (const field of fields) {
-    let line = "";
-    let used = 0;
-    for (const part of graphemes(field)) {
-      const size = displayWidth(part);
-      if (used + size > columns && line) {
-        rows.push(line);
-        line = "";
-        used = 0;
-      }
-      line += part;
-      used += size;
-    }
-    rows.push(line);
-  }
+  const rows = fields.flatMap((field) => wrapLiteral(field, columns));
   const pages: string[] = [];
   for (let index = 0; index < rows.length; index += 5) {
     pages.push(rows.slice(index, index + 5).join("\n"));
