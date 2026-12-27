@@ -1,1 +1,1 @@
-export const PRODUCT_VERSION = "1.3.1" as const;
+export const PRODUCT_VERSION = "1.4.0" as const;

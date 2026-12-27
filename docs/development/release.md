@@ -74,6 +74,10 @@ Choose a new semantic version. Do not reuse an existing Git tag or GitHub
 Release version.
 
 1. Update `VERSION` to exactly `MAJOR.MINOR.PATCH` plus one newline.
+   Run `uv sync --locked --extra memory --dev` before generating fixtures.
+   The editable Core installation reads its version from package metadata.
+   The uv cache keys include both `pyproject.toml` and `VERSION`, so a version
+   change refreshes the metadata even in an existing development environment.
 2. Synchronize TUI-owned copies:
 
    ```powershell

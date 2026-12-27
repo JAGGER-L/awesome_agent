@@ -114,8 +114,8 @@
     {
       "english_source": "docs/development/release.md",
       "chinese_source": "docs/development/release.zh-CN.md",
-      "english_sha256": "8349c9c761ad3c23c14adcffb4c18afe84b97a5c9ec84e635a2c91702505d817",
-      "chinese_sha256": "e22c21c973d42d5afd0fae48601b7c2cf845f2e517b455ea680106c4b69778d0"
+      "english_sha256": "5ff06a6556c03188f9f869c15e1c1ac628baed71340e0bacf646fbb0d08f3055",
+      "chinese_sha256": "b9f016626956cfb80ac79ea645f4703b1f13a4fef144369acb80ad3d51aedbf2"
     },
     {
       "english_source": "docs/development/setup.md",
@@ -216,8 +216,8 @@
     {
       "english_source": "docs/reference/protocol.md",
       "chinese_source": "docs/reference/protocol.zh-CN.md",
-      "english_sha256": "dd413fc9e4b9e60b4daca031e0184e52d9fb660fc71ed339d27c083679fef246",
-      "chinese_sha256": "30f5eb639abcd218e16d2d9b011380f674aba74f46f50343aaa2eb1058084135"
+      "english_sha256": "be754ad681442ff14fa970c3f40c36ed34bc9eac9e998393dfd64cc402e57743",
+      "chinese_sha256": "eacb116f56fede5ac731608e9d0a58db2c5c2f016e851f5b38985330c4fcbda6"
     },
     {
       "english_source": "docs/roadmap.md",

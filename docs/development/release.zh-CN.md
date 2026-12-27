@@ -61,6 +61,9 @@ launcher 都替换完成后，才通过删除 `.install-transaction` 提交。`a
 选择新的 semantic version。不要复用已有 Git tag 或 GitHub Release 版本。
 
 1. 将 `VERSION` 更新为准确的 `MAJOR.MINOR.PATCH` 加一个换行。
+   生成协议样例前运行 `uv sync --locked --extra memory --dev`。
+   可编辑安装的 Core 从包元数据读取产品版本。uv 的缓存键包含 `pyproject.toml`
+   和 `VERSION`，因此在已有开发环境中仅修改版本号也会刷新元数据。
 2. 同步 TUI 管理的副本：
 
    ```powershell
