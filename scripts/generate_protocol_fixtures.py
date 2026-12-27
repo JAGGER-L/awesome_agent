@@ -516,7 +516,7 @@ def _valid_methods() -> dict[str, object]:
                     provider="tavily",
                     status=ProviderCredentialSetStatus.CONFIGURED,
                     source=CredentialSource.AWESOME,
-                    code="credential_saved",
+                    code="credential_saved_unverified",
                 )
             ),
         ),

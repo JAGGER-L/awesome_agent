@@ -521,7 +521,7 @@
       "result": {
         "ok": true,
         "value": {
-          "code": "credential_saved",
+          "code": "credential_saved_unverified",
           "provider": "tavily",
           "source": "awesome",
           "status": "configured"

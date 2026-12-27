@@ -738,17 +738,14 @@ class ProviderConfigurationService:
             )
         api_key = request.api_key
         assert api_key is not None
-        if request.provider in {"mem0", "tavily"}:
-            result = CredentialValidation(
-                status=CredentialValidationStatus.VALID, code="credential_valid"
-            )
-        else:
+        result = None
+        if request.provider not in {"mem0", "tavily"}:
             result = await self._validator.validate(
                 cast(ProviderName, request.provider),
                 api_key,
                 kimi_region=self._sources().user.providers.kimi_region,
             )
-        if result.status is CredentialValidationStatus.INVALID:
+        if result is not None and result.status is CredentialValidationStatus.INVALID:
             return ProviderCredentialSetResult(
                 provider=request.provider,
                 status=ProviderCredentialSetStatus.INVALID,
@@ -756,7 +753,8 @@ class ProviderConfigurationService:
                 code=result.code,
             )
         if (
-            result.status is CredentialValidationStatus.UNVERIFIED
+            result is not None
+            and result.status is CredentialValidationStatus.UNVERIFIED
             and not request.allow_unverified
         ):
             return ProviderCredentialSetResult(
@@ -776,7 +774,8 @@ class ProviderConfigurationService:
             source=CredentialSource.AWESOME,
             code=(
                 "credential_saved_unverified"
-                if result.status is CredentialValidationStatus.UNVERIFIED
+                if result is None
+                or result.status is CredentialValidationStatus.UNVERIFIED
                 else "credential_saved"
             ),
         )

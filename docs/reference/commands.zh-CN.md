@@ -32,7 +32,7 @@ Ink。Slash Command 是产品控制输入：它会显示在终端 transcript 中
 | `/memory [local ...\|mem0 ...]` | 见下文 | 检查、启用、搜索或修改 Memory。 |
 | `/status` | 无参数 | 显示已选择 Thread 和 runtime 状态快照。 |
 | `/usage` | 无参数 | 显示已选择 Thread 累计观察到的 usage。 |
-| `/doctor` | 无参数 | 检查配置、状态/checkpoint、Workspace instructions 和已配置 Provider。 |
+| `/doctor` | 无参数 | 检查配置、状态/checkpoint、Workspace instructions，并联网验证已配置的 DeepSeek、Kimi 凭据。 |
 | `/config` | 无参数 | 显示来源类别以及凭据是否存在/已选择，绝不显示秘密值。 |
 
 `/rename` 用空格连接解析后的 token。空标题会被拒绝。超过 100 个可见字符的标题会被拒绝，
@@ -87,6 +87,9 @@ Provider 拒绝的 key 不会保存。Mem0 与 Tavily 不同：`/auth mem0` 和 
 假定配置、Application SQLite 或 checkpoint 服务健康。Application SQLite 会通过进程级
 owning connection 运行有界只读 `quick_check`，checkpoint readiness 则通过 checkpoint
 saver 检查；两者都不会修复或重写状态。
+
+默认情况下，`/diff`、`/undo` 和 `/redo` 跨 Thread 选择当前工作区最新创建的一条记录，
+不会搜索更早的可用对象。结果与可定位目标的错误会标出 ID。可逆空集合能改变日志状态，恢复文件数为零。
 
 已选定 ID 的 `/diff` 为空且工作区有更早记录时，会提示 `/diff <previous_id>`，不改变默认选择。
 `/status` 的统计也包含缺少审计的已封存 Turn 记录。

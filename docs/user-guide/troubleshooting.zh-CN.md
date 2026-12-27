@@ -9,8 +9,10 @@ TUI 可用时，收集：
 ```text
 /status
 /config
-/doctor
 ```
+
+可以联网检查时，再运行 `/doctor`。它会使用选中的密钥，分别向已配置的 DeepSeek 或 Kimi 请求模型列表。
+仅需本地排查时使用上面两条命令即可。
 
 同时记录 `awesome --version`、主机/架构、Workspace 路径、失败的精确命令或 interaction，以及界面显示的诊断码。Tool 失败时用 Ctrl+O 展开有界细节。分享前请脱敏项目私有路径和输出；绝不要包含 API Key 或 secret 值。
 Core 启动后，可以按大致 `timestamp` 与 `operation` 在 `<AWESOME_HOME>/logs/application.jsonl` 中定位有界本地记录；分享该记录时，请同时提供这一行的 `correlation_id`。

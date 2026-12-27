@@ -71,7 +71,8 @@ describe("Welcome", () => {
     );
     expect(view.lastFrame()).toContain("Local memory Off");
     expect(view.lastFrame()).toContain("Cloud memory Off");
-    expect(view.lastFrame()).toContain("Provider     Mem0 Cloud");
+    expect(view.lastFrame()).not.toContain("Mem0 Cloud");
+    expect(view.lastFrame()).not.toContain("Provider     ");
     expect(view.lastFrame()).toContain("Permission   Request approval");
     expect(view.lastFrame()).toContain("/ commands · @ files · ! shell");
     expect(view.lastFrame()).not.toContain("feature/auth");
@@ -92,7 +93,6 @@ describe("Welcome", () => {
       "Thinking",
       "Local memory",
       "Cloud memory",
-      "Provider",
       "Permission",
     ];
     for (let index = 1; index < labels.length; index += 1) {
@@ -157,7 +157,7 @@ describe("Welcome", () => {
     expect(view.lastFrame()).not.toContain("feature/auth");
     expect(view.lastFrame()).toContain("Thinking     On");
     expect(view.lastFrame()).toContain("Local memory On");
-    expect(view.lastFrame()).toContain("Cloud memory On");
+    expect(view.lastFrame()).toContain("Cloud memory On · Mem0 Cloud");
   });
 
   it("shows full access as an explicit welcome mode", () => {

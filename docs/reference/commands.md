@@ -33,7 +33,7 @@ a model conversation message.
 | `/memory [local ...\|mem0 ...]` | see below | Inspect, enable, search, or mutate Memory. |
 | `/status` | no arguments | Show the selected Thread and runtime status snapshot. |
 | `/usage` | no arguments | Show cumulative observed usage for the selected Thread. |
-| `/doctor` | no arguments | Check configuration, state/checkpoints, workspace instructions, and configured Providers. |
+| `/doctor` | no arguments | Check configuration, state/checkpoints, workspace instructions, and configured DeepSeek/Kimi credentials online. |
 | `/config` | no arguments | Show source categories and credential presence/selection, never secret values. |
 
 `/rename` joins parsed tokens with spaces. Blank titles are rejected. Titles
@@ -109,6 +109,11 @@ SQLite, or checkpoint services are healthy. Application SQLite runs its bounded
 read-only `quick_check` through the process-owned connection, while checkpoint
 readiness is checked through the checkpoint saver. Neither check repairs or
 rewrites state.
+
+By default `/diff`, `/undo` and `/redo` select the most recently created
+Workspace record across Threads. They never search for an eligible record.
+Results and applicable errors include its ID. A reversible empty set can
+change journal status with zero files restored.
 
 An empty `/diff` with a selected ID offers `/diff <previous_id>` when an
 earlier Workspace record exists. The hint never changes the default target.

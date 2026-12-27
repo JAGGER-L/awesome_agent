@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from awesome_agent.application.command_results import (
     ChangeCommandPayload,
+    CommandError,
     CommandOutcome,
     DiffCommandPayload,
     error,
@@ -44,7 +46,10 @@ class ChangeCommandService:
         try:
             content = await self._operations.diff(identifier)
         except ChangeSetNotFound:
-            return error("change_set_not_found", "ChangeSet was not found.")
+            return error(
+                "change_set_not_found",
+                "No matching ChangeSet. Try /diff for the latest workspace record.",
+            )
         except ChangeLifecycleError:
             return error(
                 "invalid_change_lifecycle",
@@ -82,7 +87,10 @@ class ChangeCommandService:
             intent.arguments[0] if intent.arguments else await self._latest_identifier()
         )
         if identifier is None:
-            return error("change_set_not_found", "ChangeSet was not found.")
+            return error(
+                "change_set_not_found",
+                "No matching ChangeSet. Try /diff for the latest workspace record.",
+            )
         try:
             changed = (
                 await self._operations.undo(identifier)
@@ -90,18 +98,33 @@ class ChangeCommandService:
                 else await self._operations.redo(identifier)
             )
         except ChangeSetNotFound:
-            return error("change_set_not_found", "ChangeSet was not found.")
-        except ChangeConflict:
             return error(
+                "change_set_not_found",
+                "No matching ChangeSet. Try /diff for the latest workspace record.",
+            )
+        except ChangeConflict:
+            return await self._target_error(
+                identifier,
                 "workspace_conflict",
-                "Workspace content conflicts with the recorded change.",
+                "File history or workspace content conflicts. Keep your edits.",
             )
         except ChangeNotReversible:
-            return error("change_not_reversible", "ChangeSet is not reversible.")
+            return await self._target_error(
+                identifier,
+                "change_not_reversible",
+                "No reversible files. Check shell effects manually.",
+            )
         except ChangeLifecycleError:
-            return error(
+            required = "applied" if action == "undo" else "undone"
+            return await self._target_error(
+                identifier,
                 "invalid_change_lifecycle",
-                "ChangeSet is not in the required lifecycle.",
+                f"/{action} requires an {required} ChangeSet.",
+            )
+        warning = changed.warning
+        if not changed.restored_paths:
+            warning = "No files were restored. Only the journal status changed." + (
+                f" {warning}" if warning else ""
             )
         return result(
             ChangeCommandPayload(
@@ -109,8 +132,27 @@ class ChangeCommandService:
                 change_set_id=changed.change_set_id,
                 lifecycle=changed.lifecycle.value,
                 restored_paths=changed.restored_paths,
-                warning=changed.warning,
+                warning=warning,
             )
+        )
+
+    async def _target_error(
+        self, identifier: str, code: str, message: str
+    ) -> CommandError:
+        record = await self._store.get(identifier)
+        if (
+            record is None
+            or record.workspace_key != self._workspace_key
+            or record.id != identifier
+            or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", identifier)
+        ):
+            return error(
+                code, "Check the workspace and use /diff to review its latest record."
+            )
+        return error(
+            code,
+            f"{message} Record ({record.lifecycle.value}). "
+            f"Review with /diff {identifier}",
         )
 
     async def _latest_identifier(self) -> str | None:

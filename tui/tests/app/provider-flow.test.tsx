@@ -390,6 +390,63 @@ describe("Provider setup flow", () => {
     expect(view.lastFrame()).toContain("Message");
   });
 
+  it.each([
+    "mem0",
+    "tavily",
+  ] as const)("distinguishes locally saved %s credentials from remote verification", async (provider) => {
+    const controller = new CommandController({
+      request: async <Method extends MethodName>(method: Method) => {
+        if (method === "application.getState")
+          return { ok: true, value: applicationState(true) } as never;
+        if (method === "provider.credential.set")
+          return {
+            ok: true,
+            value: {
+              provider,
+              status: "configured",
+              source: "awesome",
+              code: "credential_saved_unverified",
+            },
+          } as never;
+        return {
+          ok: true,
+          value: {
+            kind: "interaction",
+            interaction: {
+              kind: "secret",
+              ...secretPrompt("add"),
+              provider,
+              label: "Enter service key",
+            },
+          },
+        } as never;
+      },
+    });
+    const store = createSurfaceStore();
+    store.dispatch({
+      type: "hydrate.application",
+      application: applicationState(true),
+    });
+    const view = render(
+      <App
+        store={store}
+        controller={controller}
+        reportFatal={() => undefined}
+        width={100}
+      />,
+    );
+    view.stdin.write(`/auth ${provider}`);
+    view.stdin.write("\r");
+    await eventually(() =>
+      expect(view.lastFrame()).toContain("Enter service key"),
+    );
+    view.stdin.write("synthetic-private");
+    view.stdin.write("\r");
+    await eventually(() => expect(view.lastFrame()).toContain("saved locally"));
+    expect(view.lastFrame()).toContain("not verified remotely");
+    expect(view.frames.join("")).not.toContain("synthetic-private");
+  });
+
   it("cancels secret entry with Esc and restores the Composer", async () => {
     const controller = modelControllerWithoutCredential();
     const store = createSurfaceStore();

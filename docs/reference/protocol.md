@@ -328,6 +328,9 @@ may return a confirmation path for an explicit save-unverified retry, while a
 key the Provider rejects is not saved. For `mem0` and `tavily`, Core performs no
 remote credential validation and saves any locally valid input; an invalid key
 fails only when a later Mem0 or Web operation reaches the service.
+Locally saved Mem0 and Tavily keys return `configured` with diagnostic
+`credential_saved_unverified`. This also describes an explicit unverified
+save for a model provider. A remotely validated save returns `credential_saved`.
 
 The result contains `source` only when Core can report a selected credential
 source. It is normally `awesome` after a successful save, but invalid,

@@ -192,8 +192,8 @@
     {
       "english_source": "docs/reference/commands.md",
       "chinese_source": "docs/reference/commands.zh-CN.md",
-      "english_sha256": "e1fc04695bd9f8411254588791b3cef0c967b9f96f788b9d43cc940b919d988a",
-      "chinese_sha256": "70bea118affbd622482c7779250ca7217d675523bf8d48e73a268a46cc3f122f"
+      "english_sha256": "bbba1aa5403904965e2e155cd28b1b0c5b69aace957d70d9e8e592e9dfc8de8b",
+      "chinese_sha256": "196648f9c673807bc44bb191a9ed4ddbab95d1ab865bd96356ae95c4de06393c"
     },
     {
       "english_source": "docs/reference/configuration.md",
@@ -216,8 +216,8 @@
     {
       "english_source": "docs/reference/protocol.md",
       "chinese_source": "docs/reference/protocol.zh-CN.md",
-      "english_sha256": "3d9daedbd7995c3fd5e2b7bb0d5b4c389b102cfc4e1f028fcb3c26039133a44b",
-      "chinese_sha256": "bed33b432aba3716ad1105f364594aaf95197cc584530a4e5160f460cc617b93"
+      "english_sha256": "d04cec2850515eb7b7d6e7bc00e5e5d98f9daa3d465c4a56d92cdea5eb1118df",
+      "chinese_sha256": "d562db060860523ec0b141448b3609c19a63fa3b6df8488690cba19fff63aebf"
     },
     {
       "english_source": "docs/roadmap.md",
@@ -264,8 +264,8 @@
     {
       "english_source": "docs/user-guide/troubleshooting.md",
       "chinese_source": "docs/user-guide/troubleshooting.zh-CN.md",
-      "english_sha256": "a805de852f1049770764fa057355eed5db7ceaab37eb64a3499c8b98bc949613",
-      "chinese_sha256": "819040564fbc1c88c92a4d0a393d4c24018f6cc247ff3f10c059d96a152d0b7b"
+      "english_sha256": "2ffd39337cb85fa744c73df565b5270b208bde1d8f0cb56c18d7cc352c9f67a8",
+      "chinese_sha256": "58f7d975084b931cc5ddd629c37f737b8a9f4e6731046739b160a50a0efcc8d1"
     },
     {
       "english_source": "site/content/index.mdx",

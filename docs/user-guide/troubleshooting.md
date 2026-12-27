@@ -11,8 +11,11 @@ When the TUI is available, collect:
 ```text
 /status
 /config
-/doctor
 ```
+
+When online checks are appropriate, run `/doctor`. It requests the model
+list from each configured DeepSeek or Kimi service using the selected key.
+For local diagnostics only, use the two commands above.
 
 Also record `awesome --version`, host/architecture, Workspace path, the exact
 command or interaction that failed, and any displayed diagnostic code. For a

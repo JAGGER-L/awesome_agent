@@ -39,7 +39,11 @@ const metadata: Readonly<
   context: entry("context", "/context", "Show the active context"),
   compact: entry("compact", "/compact", "Compact the current context"),
   model: entry("model", "/model [provider]", "Choose a Provider and model"),
-  auth: entry("auth", "/auth [provider]", "Manage Provider API keys"),
+  auth: entry(
+    "auth",
+    "/auth [provider]",
+    "Manage keys for DeepSeek, Kimi, Mem0 and Tavily",
+  ),
   thinking: entry(
     "thinking",
     "/thinking [on|off]",
@@ -50,15 +54,27 @@ const metadata: Readonly<
     "/workspace",
     "Show the current workspace path",
   ),
-  diff: entry("diff", "/diff", "Show workspace changes"),
+  diff: entry(
+    "diff",
+    "/diff [change_set_id]",
+    "Review the latest workspace ChangeSet or an exact ID",
+  ),
   export: entry(
     "export",
     "/export <workspace-relative-path> [markdown|json]",
     "Export the current conversation",
     ["/export reports/thread.md", "/export reports/thread.json json"],
   ),
-  undo: entry("undo", "/undo", "Undo the latest reversible change"),
-  redo: entry("redo", "/redo", "Redo the latest undone change"),
+  undo: entry(
+    "undo",
+    "/undo [change_set_id]",
+    "Undo the latest workspace ChangeSet or an exact ID if applied and reversible",
+  ),
+  redo: entry(
+    "redo",
+    "/redo [change_set_id]",
+    "Redo the latest workspace ChangeSet or an exact ID if undone",
+  ),
   tools: entry("tools", "/tools", "List available tools"),
   web: entry(
     "web",
@@ -74,7 +90,11 @@ const metadata: Readonly<
   memory: entry("memory", "/memory", "Show or configure memory"),
   status: entry("status", "/status", "Show current agent status"),
   usage: entry("usage", "/usage", "Show token and operation usage"),
-  doctor: entry("doctor", "/doctor", "Run local diagnostics"),
+  doctor: entry(
+    "doctor",
+    "/doctor",
+    "Run diagnostics and check configured DeepSeek and Kimi credentials online",
+  ),
   config: entry("config", "/config", "Show effective configuration"),
   permissions: entry(
     "permissions",

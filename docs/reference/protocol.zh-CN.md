@@ -267,6 +267,8 @@ transport 的最终字节检查会返回 `result_too_large`，而不是发送无
 时，可能返回明确 save-unverified 重试的确认路径，而被 Provider 拒绝的 key 不会保存。对于
 `mem0` 与 `tavily`，Core 不执行远程凭据验证，会保存任何本地有效输入；无效 key 只会在
 之后的 Mem0 或 Web 操作到达服务时失败。
+本地保存 Mem0 和 Tavily 密钥时返回 `configured`，诊断码为 `credential_saved_unverified`。
+模型凭据经明确同意在未验证时保存也使用此诊断码。远端校验成功后保存返回 `credential_saved`。
 
 只有 Core 能报告已选择的 credential source 时，result 才包含 `source`。成功保存后通常为
 `awesome`；invalid、save-unverified confirmation 或 delete 结果可能没有已选择 source，此时
