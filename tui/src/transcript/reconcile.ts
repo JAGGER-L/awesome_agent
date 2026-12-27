@@ -122,7 +122,9 @@ export function reconcileTerminalTurn(
       key: `turn:${live.turn_id}:error`,
       kind: "error",
       code: turn.error_code ?? turn.status,
-      message: turn.termination_reason ?? `Turn ${turn.status}`,
+      message: liveAssistantText
+        ? `Partial output · ${turn.termination_reason ?? turn.error_code ?? turn.status}`
+        : (turn.termination_reason ?? `Turn ${turn.status}`),
     });
   }
   for (const change of page.change_sets.filter(

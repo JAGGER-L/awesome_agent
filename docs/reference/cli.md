@@ -155,12 +155,17 @@ cancellation and exits with code 3.
 enable Web by itself, cannot create a Thread grant or resolve another
 interaction, and never bypasses a hard denial.
 
+A partial stream, length-truncated answer, filtered result or missing finish
+fails with exit code 1 and empty stdout, even if text was visible during the
+Turn. A complete summary generated with tools disabled at the budget limit can
+still succeed.
+
 With `--format text`, stdout contains only the durable final assistant text
 followed by one newline. With `--format json`, stdout contains one compact JSON
 document followed by one newline:
 
 ```json
-{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":null,"usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
+{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":"completed","usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
 ```
 
 The JSON document is versioned independently from Protocol v5. Version 2 adds

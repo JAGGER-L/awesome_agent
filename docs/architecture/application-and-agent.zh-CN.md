@@ -242,6 +242,16 @@ Application accepts Turn
 Application service 负责访问 Conversation 和工作区快照；Agent 不知道具体的 SQLite
 仓库或文件系统发现逻辑。
 
+## 流式输出与完成判定
+
+流式片段是临时展示。只有唯一的成功终态、非空白回答、没有待执行工具且没有待处理压缩请求时，
+才可提交成功。有效的预算收尾可使用 `budget_final_response`、`tool_budget_exhausted`
+或 `active_time_budget_exhausted`。超时、缺失或重复的结束帧、内容过滤、长度截断和未知停止原因都不能交付成功回答。
+已有可见输出后，上下文错误不会触发自动重放。
+
+启动恢复使用同一判定，包括旧检查点中的文本。恢复从工具观察结果提取引用，
+只重复确定性的来源校验，不重复可选的模型调用或记忆操作。
+
 ## 回答后 Finalizer 端口
 
 Agent 拥有唯一的提供商中立 `PostAnswerFinalizer` 端口，以及严格、不可变的

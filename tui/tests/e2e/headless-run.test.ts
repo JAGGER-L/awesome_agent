@@ -20,16 +20,36 @@ afterEach(async () => {
 });
 
 describe("headless CLI through the real private Core", () => {
-  it.each([
-    "text",
-    "json",
-  ] as const)("emits pure %s output from durable state", async (format) => {
+  const cases = (["text", "json"] as const).flatMap((format) =>
+    (["deepseek", "kimi"] as const).flatMap((provider) =>
+      (["ok", "early", "late", "missing_finish"] as const).map((scenario) => ({
+        format,
+        provider,
+        scenario,
+      })),
+    ),
+  );
+  it.each(
+    cases,
+  )("checks $provider $scenario in $format through the adapter", async ({
+    format,
+    provider,
+    scenario,
+  }) => {
     const root = await createCanonicalTemporaryRoot("awesome-headless-");
     temporary.push(root);
     const home = join(root, "home");
     const workspace = join(root, "workspace");
     const wrappers = join(root, "bin");
     await mkdir(workspace);
+    await mkdir(home);
+    const model =
+      provider === "kimi" ? "kimi/kimi-k2.6" : "deepseek/deepseek-v4-flash";
+    await writeFile(
+      join(home, "config.yaml"),
+      `version: 2\nproviders:\n  default_model: ${model}\n`,
+      "utf8",
+    );
     await writeFile(join(workspace, "sample.txt"), "fixture source", "utf8");
     const wrapper = await createCoreWrapper({
       directory: wrappers,
@@ -54,7 +74,8 @@ describe("headless CLI through the real private Core", () => {
         ...wrapper.environment,
         AWESOME_HOME: home,
         AWESOME_WORKSPACE: workspace,
-        AWESOME_FAKE_PROVIDER: "deepseek",
+        AWESOME_FAKE_PROVIDER: provider,
+        AWESOME_FAKE_STREAM: scenario,
         PYTHONUNBUFFERED: "1",
         UV_NO_SYNC: "1",
       },
@@ -73,6 +94,18 @@ describe("headless CLI through the real private Core", () => {
       }),
     };
 
+    if (scenario !== "ok") {
+      await expect(runCli(dependencies)).resolves.toBe(1);
+      expect(stdout).toEqual([]);
+      expect(stderr.join("")).toContain(
+        scenario === "missing_finish"
+          ? "model_provider_protocol"
+          : "model_timeout",
+      );
+      expect(stderr.join("")).not.toContain("partial");
+      expect(dependencies.renderApplication).not.toHaveBeenCalled();
+      return;
+    }
     await expect(runCli(dependencies)).resolves.toBe(0);
 
     expect(stderr).toEqual([]);

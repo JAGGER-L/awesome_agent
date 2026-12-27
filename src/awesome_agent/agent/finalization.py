@@ -12,9 +12,45 @@ from pydantic import (
     model_validator,
 )
 
+from awesome_agent.agent.state import AgentState
 from awesome_agent.core.citations import Citation
 from awesome_agent.core.tools import ToolResult, ToolStatus
 from awesome_agent.modeling import ModelUsage, SelectedModel
+
+_ANSWER_REASONS = frozenset(
+    {
+        "completed",
+        "budget_final_response",
+        "tool_budget_exhausted",
+        "active_time_budget_exhausted",
+    }
+)
+
+
+def deliverable_answer(state: AgentState) -> str | None:
+    """The same terminal evidence is required for live and recovered answers."""
+    text = state["final_answer"]
+    if (
+        state["termination_reason"] not in _ANSWER_REASONS
+        or state["pending_tool_calls"]
+        or state["compression_requested"]
+        or not text
+        or not text.strip()
+    ):
+        return None
+    return text
+
+
+def recover_answer_sources(
+    state: AgentState, answer: str
+) -> tuple[str, tuple[Citation, ...]]:
+    """Only repeat the pure citation step, never a remote post-answer action."""
+    citations = collect_tool_citations(state["tool_results"])
+    recorded = tuple(Citation.model_validate(item) for item in state["citations"])
+    if recorded and recorded != citations:
+        raise ValueError("Checkpoint sources disagree with tool results.")
+    checked, _ = validate_answer_citations(answer, citations)
+    return checked, citations
 
 
 class PostAnswerDiagnostic(BaseModel):
@@ -189,8 +225,9 @@ def _append_sources(
     answer = final_answer.rstrip()
     header = "\n\nSources:\n"
     available = _MAX_FINAL_ANSWER_CHARACTERS - len(answer) - len(header)
-    if available <= 0:
-        required = len(header) + len(f"- [[{citations[0].id}]]")
+    minimum = len(f"- [[{citations[0].id}]]")
+    if available < minimum:
+        required = len(header) + minimum
         answer = answer[: max(1, _MAX_FINAL_ANSWER_CHARACTERS - required)].rstrip()
         available = _MAX_FINAL_ANSWER_CHARACTERS - len(answer) - len(header)
     lines: list[str] = []

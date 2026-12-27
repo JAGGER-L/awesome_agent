@@ -281,6 +281,20 @@ Application accepts Turn
 The Application service owns access to Conversation and workspace snapshots;
 Agent remains unaware of concrete SQLite repositories or filesystem discovery.
 
+## Streaming and completion
+
+Visible deltas are provisional. Only one successful terminal response with a
+nonblank answer, no pending calls and no compression request may be committed.
+Valid reserved summaries can end with `budget_final_response`,
+`tool_budget_exhausted` or `active_time_budget_exhausted`. A timeout, missing
+or duplicate finish, filter, length limit or unknown stop cannot deliver a
+successful answer. Once visible output has started, a context error cannot
+trigger automatic replay.
+
+At startup, the same test applies to saved text, including older checkpoints.
+Recovery derives citations from tool observations and repeats only deterministic
+source validation. It does not repeat optional model or memory work.
+
 ## Post-answer finalizer port
 
 Agent owns one provider-neutral `PostAnswerFinalizer` port and its strict,

@@ -363,6 +363,50 @@ async def _noop_seal_changes(turn_id: str) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason",
+    ["model_timeout", "model_provider_protocol", "max_tokens", "unknown", None],
+)
+async def test_recovery_never_promotes_a_partial_answer(
+    application_database: ApplicationSQLite, reason: str | None
+) -> None:
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread("workspace_1", "interrupted")
+    turn = await _turn(conversation, thread.id)
+    state = _state(turn, answer="unfinished", reason=reason)
+    await _freeze_context(state, turn, conversation)
+    checkpoints = RecoveryCheckpoints()
+    checkpoints.states[turn.id] = state
+    sink = CollectingEventSink()
+    emitter = EventEmitter(
+        session_id="session_1", workspace_key="workspace_1", sink=sink
+    )
+    coordinator = TurnCoordinator(
+        workspace_key="workspace_1",
+        conversation=conversation,
+        config_resolver=lambda thread: cast(Any, None),
+        graph=cast(Any, UnusedGraph()),
+        runtime_context_factory=_unused_runtime_factory,
+        operations=OperationController(emitter),
+        emitter=emitter,
+        checkpoints=checkpoints,
+        seal_changes=_noop_seal_changes,
+    )
+    [recovered] = await coordinator.reconcile_startup()
+    assert recovered.status is RecoveryStatus.FAILED
+    assert recovered.error_code == (reason or "model_provider_protocol")
+    assert not await coordinator.reconcile_startup()
+    view = await conversation.read_thread(thread.id)
+    assert view.turns[0].status is TurnStatus.FAILED
+    assert view.turns[0].assistant_entry_id is None
+    assert len(view.entries) == 1
+    assert sum(e.event_type is EventType.TURN_FAILED for e in sink.events) == 1
+    assert not any(e.event_type is EventType.TURN_COMPLETED for e in sink.events)
+
+
+@pytest.mark.asyncio
 async def test_startup_reconciles_complete_resumable_missing_corrupt_and_leftover(
     tmp_path: Path,
     application_database: ApplicationSQLite,

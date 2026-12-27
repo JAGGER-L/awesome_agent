@@ -245,7 +245,16 @@ async function executeHeadless(
   );
   if (!turn)
     return failure("The completed Turn was not found in durable state.");
-  if (turn.status !== "completed") {
+  if (
+    turn.status !== "completed" ||
+    ![
+      "completed",
+      "stop",
+      "budget_final_response",
+      "tool_budget_exhausted",
+      "active_time_budget_exhausted",
+    ].includes(turn.termination_reason ?? "")
+  ) {
     return failure(
       turn.error_code ?? turn.termination_reason ?? `Turn ${turn.status}.`,
     );
@@ -253,7 +262,7 @@ async function executeHeadless(
   const entry = durable.value.view.entries.find(
     (candidate) => candidate.id === turn.assistant_entry_id,
   );
-  if (entry?.kind !== "assistant_message") {
+  if (entry?.kind !== "assistant_message" || !entry.content.trim()) {
     return failure("The completed Turn has no durable assistant answer.");
   }
   return {

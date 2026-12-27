@@ -5,15 +5,22 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
+
+import httpx
+import openai
 
 from awesome_agent.application.composition import compose_local_application
 from awesome_agent.config import CredentialValidation, CredentialValidationStatus
 from awesome_agent.modeling import (
     AssistantMessage,
     GatewayEvent,
+    ModelGateway,
     ModelRequest,
     ModelTurn,
+    RetryPolicy,
     SelectedModel,
     StopReason,
     TextDelta,
@@ -25,6 +32,8 @@ from awesome_agent.protocol.stdio import (
     ProtocolEventSink,
     serve_stdio,
 )
+from awesome_agent.providers.deepseek import DeepSeekProvider
+from awesome_agent.providers.kimi import KimiProvider
 
 
 class FakeCredentialValidator:
@@ -111,6 +120,46 @@ class FakeGateway:
         return completed[0]
 
 
+def _stream_gateway(provider: str, model: str, scenario: str) -> ModelGateway:
+    """Run the production adapter against a local replacement for the SDK stream."""
+
+    async def chunks() -> AsyncIterator[object]:
+        if scenario != "early":
+            yield SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(
+                            content="fixture done" if scenario == "ok" else "partial"
+                        ),
+                        finish_reason="stop" if scenario == "ok" else None,
+                    )
+                ]
+            )
+        if scenario in {"early", "late"}:
+            raise openai.APITimeoutError(
+                request=httpx.Request("POST", "https://example.invalid")
+            )
+
+    client = cast(
+        Any,
+        SimpleNamespace(
+            chat=SimpleNamespace(
+                completions=SimpleNamespace(create=AsyncMock(return_value=chunks()))
+            )
+        ),
+    )
+    adapter = (
+        KimiProvider(api_key="fake-key", model=model, client=client)
+        if provider == "kimi"
+        else DeepSeekProvider(api_key="fake-key", model=model, client=client)
+    )
+    return ModelGateway(
+        {adapter.provider_id: adapter},
+        retry_policy=RetryPolicy(max_retries=0),
+        sleeper=asyncio.sleep,
+    )
+
+
 async def run() -> None:
     provider = os.environ.get("AWESOME_FAKE_PROVIDER", "deepseek")
     print("fixture core log", file=sys.stderr, flush=True)
@@ -119,6 +168,10 @@ async def run() -> None:
     writer = JsonLineWriter(_Stdout())
 
     def gateway_factory(selected_provider: str, selected_model: str) -> object:
+        if scenario := os.environ.get("AWESOME_FAKE_STREAM"):
+            if provider != selected_provider:
+                raise AssertionError("Wrong fixture provider")
+            return _stream_gateway(selected_provider, selected_model, scenario)
         return cast(object, FakeGateway(selected_provider, selected_model))
 
     secret_name = "DEEPSEEK_API_KEY" if provider == "deepseek" else "MOONSHOT_API_KEY"

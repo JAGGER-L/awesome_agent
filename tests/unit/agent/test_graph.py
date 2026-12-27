@@ -43,6 +43,7 @@ from awesome_agent.modeling import (
     ModelUsage,
     ProviderRetrying,
     StopReason,
+    TextDelta,
     ToolCall,
     ToolResultMessage,
     TurnCompleted,
@@ -283,6 +284,58 @@ async def _invoke(
             context=runtime,
         )
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reserved", [False, True])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "timeout",
+        "eof",
+        "context_length",
+        "double",
+        "max_tokens",
+        "content_filter",
+        "unknown",
+        "blank",
+    ],
+)
+async def test_unfinished_stream_never_delivers_partial_text(
+    failure: str, reserved: bool
+) -> None:
+    events: list[GatewayEvent] = [TextDelta(text="partial")]
+    if failure in {"timeout", "context_length"}:
+        events.append(
+            TurnFailed(
+                error=ModelErrorInfo(
+                    code=ModelErrorCode(failure),
+                    message="failed",
+                    retryable=failure == "timeout",
+                    provider="deepseek",
+                )
+            )
+        )
+    elif failure == "double":
+        events.extend([_completed("partial"), _completed("partial")])
+    elif failure == "blank":
+        events = [_completed("   ")]
+    elif failure != "eof":
+        turn = _completed("partial").turn.model_copy(
+            update={"stop_reason": StopReason(failure)}
+        )
+        events.append(TurnCompleted(turn=turn))
+    gateway = FakeGateway((tuple(events),))
+    budget = TurnBudget(model_calls=1 if reserved else 4)
+    result = await _invoke(_runtime(gateway, budget=budget))
+    assert result["final_answer"] is None
+    assert result["termination_reason"] not in {
+        None,
+        "completed",
+        "budget_final_response",
+    }
+    assert len(gateway.requests) == 1
+    assert result["compressions"] == 0
 
 
 @pytest.mark.asyncio

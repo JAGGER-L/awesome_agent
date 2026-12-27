@@ -128,11 +128,14 @@ awesome run "Apply the reviewed fix" --permission-mode accept_edits
 解析为 `allow_once`。它本身不会启用 Web，不能创建 Thread grant 或处理其他 interaction，
 也绝不能绕过硬拒绝。
 
+断流、长度截断、内容过滤或缺失结束帧时，即使 Turn 中已有可见文字，也以退出码 1 结束，
+stdout 为空。到达预算上限后禁用工具生成的完整总结仍然可以成功。
+
 使用 `--format text` 时，stdout 只包含持久化的最终 assistant 文本，后跟一个换行符。
 使用 `--format json` 时，stdout 只包含一行紧凑 JSON 文档，后跟一个换行符：
 
 ```json
-{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":null,"usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
+{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":"completed","usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
 ```
 
 该 JSON 文档独立于 Protocol v5 进行版本管理。Version 2 新增有序 `citations` 数组和

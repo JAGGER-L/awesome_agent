@@ -13,7 +13,9 @@ from pydantic import BaseModel, ConfigDict, JsonValue
 from awesome_agent.agent import (
     AgentRuntimeContext,
     AgentState,
+    deliverable_answer,
     new_agent_state,
+    recover_answer_sources,
 )
 from awesome_agent.application.context import (
     frozen_context_manifests_share_lineage,
@@ -698,15 +700,31 @@ class TurnCoordinator:
                     )
                     continue
                 turn = reconciled_turn
-                if state["final_answer"] is not None:
+                answer = deliverable_answer(state)
+                if answer is not None:
                     facts = observed_turn_facts(state)
+                    try:
+                        checked, citations = recover_answer_sources(state, answer)
+                    except (ValueError, RuntimeError):
+                        await self._fail_recovery(
+                            turn, "checkpoint_corrupt", facts=facts
+                        )
+                        results.append(
+                            RecoveryResult(
+                                thread_id=thread.id,
+                                turn_id=turn.id,
+                                status=RecoveryStatus.FAILED,
+                                error_code="checkpoint_corrupt",
+                            )
+                        )
+                        continue
                     await self._conversation.complete_turn(
                         turn.id,
-                        state["final_answer"],
+                        checked,
                         facts.usage,
                         state["termination_reason"] or "completed",
                         facts.context_manifest,
-                        facts.citations,
+                        citations,
                     )
                     await self._cleanup_committed_turn(turn.id)
                     await self._emit_recovery_events(turn)
@@ -722,11 +740,11 @@ class TurnCoordinator:
                     state,
                     turn,
                 )
-                if (
+                if state["final_answer"] is not None or (
                     state["termination_reason"] is not None
                     and not resumable_budget_interruption
                 ):
-                    reason = state["termination_reason"]
+                    reason = state["termination_reason"] or "model_provider_protocol"
                     await self._fail_recovery(
                         turn,
                         reason,
@@ -870,8 +888,8 @@ class TurnCoordinator:
             raise
 
         try:
-            reason = result["termination_reason"] or "completed"
-            answer = result["final_answer"]
+            reason = result["termination_reason"] or "model_provider_protocol"
+            answer = deliverable_answer(result)
             facts = observed_turn_facts(result)
         except asyncio.CancelledError as cancellation:
             await self._finish_cancelled_turn(turn, projector)

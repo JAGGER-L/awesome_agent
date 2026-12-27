@@ -27,6 +27,18 @@ describe("runHeadless", () => {
     ]);
   });
 
+  it.each([
+    "text",
+    "json",
+  ] as const)("rejects contradictory terminal facts in %s", async (format) => {
+    const values = fixture({ reason: "model_timeout" });
+    await expect(
+      runHeadless(values.surface, runIntent({ format }), values.io),
+    ).resolves.toBe(1);
+    expect(values.stdout).toEqual([]);
+    expect(values.stderr.join("")).toContain("model_timeout");
+  });
+
   it("emits one versioned JSON document", async () => {
     const values = fixture();
 
@@ -350,6 +362,7 @@ type CancelMode = "accepted" | "rejected" | "wrong_id" | "pending";
 function fixture({
   startup = "ready",
   terminal = "completed",
+  reason = "stop",
   fullAccessConfirmation = false,
   startupFailure = false,
   startupPendingInteraction = false,
@@ -359,6 +372,7 @@ function fixture({
 }: {
   readonly startup?: StartupMode;
   readonly terminal?: TerminalMode;
+  readonly reason?: string;
   readonly fullAccessConfirmation?: boolean;
   readonly startupFailure?: boolean;
   readonly startupPendingInteraction?: boolean;
@@ -547,7 +561,9 @@ function fixture({
           client_message_id: "client_fixture",
         });
       case "thread.read":
-        return ok(threadPage(terminal === "failed" ? "failed" : "completed"));
+        return ok(
+          threadPage(terminal === "failed" ? "failed" : "completed", reason),
+        );
       case "operation.cancel":
         cancellations.push((params as { operation_id: string }).operation_id);
         if (cancelResult === "pending") {
@@ -672,7 +688,10 @@ function applicationState(
   };
 }
 
-function threadPage(status: "in_progress" | "completed" | "failed") {
+function threadPage(
+  status: "in_progress" | "completed" | "failed",
+  reason = "stop",
+) {
   const completed = status !== "in_progress";
   return {
     view: {
@@ -702,7 +721,7 @@ function threadPage(status: "in_progress" | "completed" | "failed") {
           ...(status === "completed"
             ? {
                 assistant_entry_id: "entry_assistant",
-                termination_reason: "stop",
+                termination_reason: reason,
               }
             : {}),
           ...(status === "failed" ? { error_code: "model_failed" } : {}),

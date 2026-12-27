@@ -210,7 +210,11 @@ describe("reconcileTerminalTurn", () => {
     expect(result.blocks).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ kind: "assistant", text: "durable answer" }),
-        expect.objectContaining({ kind: "error", code: "cancelled" }),
+        expect.objectContaining({
+          kind: "error",
+          code: "cancelled",
+          message: "Partial output · cancelled",
+        }),
       ]),
     );
     expect(result.blocks.some((block) => block.kind === "user")).toBe(false);

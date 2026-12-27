@@ -21,6 +21,7 @@ from awesome_agent.agent import (
     TurnBudget,
     compile_agent_graph,
     new_agent_state,
+    recover_answer_sources,
     validate_agent_state,
 )
 from awesome_agent.agent.finalization import collect_tool_citations
@@ -335,6 +336,26 @@ async def test_uncited_web_sources_are_appended_and_checkpointed() -> None:
     )
     assert result["citations"] == [citation.model_dump(mode="json")]
     assert snapshot.values["citations"] == [citation.model_dump(mode="json")]
+    assert recover_answer_sources(result, final_answer) == (final_answer, (citation,))
+    before_finalize = result.copy()
+    before_finalize["citations"] = []
+    candidate = final_answer.partition("\n\nSources:")[0]
+    assert recover_answer_sources(before_finalize, candidate) == (
+        final_answer,
+        (citation,),
+    )
+    before_finalize["citations"] = [
+        citation.model_copy(update={"title": "conflicting title"}).model_dump(
+            mode="json"
+        )
+    ]
+    near_limit = "a" * (200_000 - len("\n\nSources:\n") - 1)
+    bounded, _ = recover_answer_sources(result, near_limit)
+    assert len(bounded) <= 200_000
+    assert "[[S1]]" in bounded
+    assert recover_answer_sources(result, bounded) == (bounded, (citation,))
+    with pytest.raises(ValueError, match="sources disagree"):
+        recover_answer_sources(before_finalize, candidate)
     assert projector.warnings == [
         (
             "citation_sources_appended",
