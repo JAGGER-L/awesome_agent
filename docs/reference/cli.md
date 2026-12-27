@@ -67,8 +67,14 @@ Skill management:
 | `awesome -V`, `awesome --version` | Print the numeric product version and exit. |
 | `awesome -h`, `awesome --help` | Print help and exit. |
 
-Interactive launch flags cannot be combined. Headless options apply only after
-`run`; `--new` and `--thread` are mutually exclusive. No other public launch
+Interactive launch flags cannot be combined in either order. Bare `--resume`
+opens the picker. An explicit ID or prefix must contain a non-whitespace
+character, cannot start with a hyphen after leading whitespace, and can be
+at most 128 characters long. Core resolves the ID or unique prefix.
+For example, `awesome --resume --help` exits with code 2 before Core starts.
+
+Headless options apply only after `run`. Choose at most one of `--new` and
+`--thread`. No other public launch
 flags are accepted. Unknown or malformed arguments print the same usage
 contract to stderr and exit with code 2. `skills list`, `skills install`, and
 `skills remove --yes` do not require a TTY. A removal without `--yes` requires

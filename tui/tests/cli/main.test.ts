@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { CLI_HELP } from "../../src/cli/args.js";
 import { CoreSpawnError } from "../../src/core/errors.js";
 import {
   clearCurrentInkFrame,
@@ -256,6 +257,23 @@ describe("runCli", () => {
     await expect(runCli(value.dependencies)).resolves.toBe(0);
     expect(value.stdout.join("")).toContain("Usage: awesome");
     expect(value.dependencies.startSurface).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["--continue", "--resume"],
+    ["--resume", "--continue"],
+    ["--resume", "--help"],
+    ["--resume", "-V"],
+    ["--resume", "--unknown"],
+    ["--resume", "  "],
+    ["--resume", "a".repeat(129)],
+  ])("rejects %s %s before starting a session", async (...argv) => {
+    const value = harness({ argv });
+    await expect(runCli(value.dependencies)).resolves.toBe(2);
+    expect(value.stdout.join("")).toBe("");
+    expect(value.stderr.join("")).toBe(`${CLI_HELP.trimEnd()}\n`);
+    expect(value.dependencies.startSurface).not.toHaveBeenCalled();
+    expect(value.dependencies.startApplication).not.toHaveBeenCalled();
   });
 
   it("rejects version with extra arguments before starting Core", async () => {

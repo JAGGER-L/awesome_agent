@@ -186,8 +186,8 @@
     {
       "english_source": "docs/reference/cli.md",
       "chinese_source": "docs/reference/cli.zh-CN.md",
-      "english_sha256": "e26e28abd23c33497c58758784e1787cb8a52d08e5775607d47842a0ecb5fa6a",
-      "chinese_sha256": "f6ee3029533a4028e093ae06b5ac6ed87876c5fa0f32637277ef7b84ab1ff566"
+      "english_sha256": "773c8270c9565982bab072c907f751be2e06588fbc56396a7725f376a86c8405",
+      "chinese_sha256": "4334de33328d8fd32c485186a39c6df4dc28b17d9869088fc9ce167d1ba9b6cc"
     },
     {
       "english_source": "docs/reference/commands.md",

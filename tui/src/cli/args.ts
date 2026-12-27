@@ -142,8 +142,15 @@ export function parseCliIntent(argv: readonly string[]): CliIntent {
   if (argv[0] === "skills") return parseSkillCommandIntent(argv.slice(1));
   if (argv[0] === "--resume") {
     if (argv.length === 1) return { kind: "resume-picker" };
-    if (argv.length === 2 && argv[1]) {
-      return { kind: "resume", threadId: argv[1] };
+    const threadId = argv[1];
+    if (
+      argv.length === 2 &&
+      threadId !== undefined &&
+      threadId.trim().length > 0 &&
+      !threadId.trimStart().startsWith("-") &&
+      Array.from(threadId).length <= MAX_THREAD_ID_LENGTH
+    ) {
+      return { kind: "resume", threadId };
     }
   }
   throw new LaunchArgumentError(CLI_HELP.trimEnd());

@@ -64,7 +64,12 @@ Skill management:
 | `awesome -V`、`awesome --version` | 打印数字产品版本并退出。 |
 | `awesome -h`、`awesome --help` | 打印帮助并退出。 |
 
-交互启动 flag 不能组合。Headless 选项只在 `run` 后有效；`--new` 与 `--thread` 互斥。
+交互启动选项在任何顺序下都不能组合。单独使用 `--resume` 会打开选择器。
+显式指定的 ID 或前缀最多 128 个字符，不能全为空白，首个非空白字符不能是短横线。
+Core 负责匹配完整 ID 或唯一前缀。例如，`awesome --resume --help` 会在启动 Core 前
+以退出码 2 退出。
+
+Headless 选项只在 `run` 后有效。`--new` 与 `--thread` 互斥。
 不接受其他公共启动 flag。未知或格式错误的参数会把同一份 usage 契约写入 stderr，并以
 退出码 2 退出。`skills list`、`skills install` 和 `skills remove --yes` 不要求 TTY。
 删除时若没有 `--yes`，则要求交互式 stdin 并默认为 No；非交互调用缺少 `--yes` 时会在启动
