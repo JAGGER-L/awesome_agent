@@ -1,5 +1,10 @@
 import re
+from collections import Counter
 from pathlib import Path
+
+import pytest
+
+from awesome_agent.application.commands import COMMAND_OWNERS, CommandOwner
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
@@ -88,33 +93,76 @@ INSTALL_PS1 = (
     "irm https://github.com/JAGGER-L/awesome_agent/releases/latest/"
     "download/install.ps1 | iex"
 )
-COMMANDS = (
-    "new",
-    "rename",
-    "resume",
-    "context",
-    "compact",
-    "model",
-    "auth",
-    "thinking",
-    "workspace",
-    "diff",
-    "undo",
-    "redo",
-    "tools",
-    "skills",
-    "mcp",
-    "memory",
-    "status",
-    "usage",
-    "doctor",
-    "config",
-    "permissions",
-    "help",
-    "theme",
-    "copy",
-    "quit",
-)
+COMMAND_REFERENCES = ("commands.md", "commands.zh-CN.md")
+
+
+def _check_command_tables(content: str, source: str) -> None:
+    """Compare only the two owner tables, excluding examples and subcommands."""
+    lines = content.splitlines()
+    for owner in CommandOwner:
+        heading = "Application" if owner is CommandOwner.APPLICATION else "Ink"
+        starts = [
+            i for i, line in enumerate(lines) if re.match(rf"^## {heading}\b", line)
+        ]
+        assert len(starts) == 1, (
+            f"{source}: missing or duplicate {heading} command section"
+        )
+        rows: list[str] = []
+        for line in lines[starts[0] + 1 :]:
+            if line.startswith("## "):
+                break
+            if line.startswith("|"):
+                rows.append(line)
+            elif rows:
+                break
+        assert len(rows) > 2, f"{source}: empty {heading} command table"
+        found: Counter[str] = Counter()
+        for row in rows[2:]:
+            command = re.match(r"^\|\s*`/([^\s`]+)(?:\s[^`]*)?`\s*\|", row)
+            assert command, f"{source}: invalid {heading} command row {row}"
+            found[command[1]] += 1
+        expected = Counter(
+            name.value
+            for name, registered in COMMAND_OWNERS.items()
+            if owner is registered
+        )
+        assert found == expected, (
+            f"{source} {heading}: missing {dict(expected - found)}, "
+            f"extra or repeated {dict(found - expected)}"
+        )
+
+
+@pytest.mark.parametrize("reference", COMMAND_REFERENCES)
+def test_reference_commands_match_runtime_ownership(reference: str) -> None:
+    _check_command_tables(
+        (DOCS / "reference" / reference).read_text(encoding="utf-8"), reference
+    )
+
+
+@pytest.mark.parametrize("reference", COMMAND_REFERENCES)
+@pytest.mark.parametrize("change", ["missing", "unknown", "owner", "duplicate"])
+def test_reference_guard_detects_command_drift(reference: str, change: str) -> None:
+    source = (DOCS / "reference" / reference).read_text(encoding="utf-8")
+    row = next(
+        line
+        for line in source.splitlines(keepends=True)
+        if re.match(r"^\|\s*`/fork\b", line)
+    )
+    target = next(
+        line
+        for line in source.splitlines(keepends=True)
+        if re.match(r"^\|\s*`/help\b", line)
+    )
+    if change == "owner":
+        altered = source.replace(row, "").replace(target, row + target)
+    elif change == "unknown":
+        altered = source.replace(row, row + row.replace("/fork", "/unregistered"))
+    else:
+        altered = source.replace(row, "" if change == "missing" else row + row)
+    with pytest.raises(
+        AssertionError, match="unregistered" if change == "unknown" else "fork"
+    ):
+        _check_command_tables(altered, reference)
 
 
 def _markdown_shape(content: str) -> tuple[list[int], int]:
@@ -367,14 +415,11 @@ def test_roadmap_separates_current_behavior_from_future_directions() -> None:
 
 
 def test_public_reference_covers_runtime_contracts() -> None:
-    commands = (DOCS / "reference/commands.md").read_text(encoding="utf-8")
     configuration = (DOCS / "reference/configuration.md").read_text(encoding="utf-8")
     tools = (DOCS / "reference/built-in-tools.md").read_text(encoding="utf-8")
     permissions = (DOCS / "reference/permission-modes.md").read_text(encoding="utf-8")
     protocol = (DOCS / "reference/protocol.md").read_text(encoding="utf-8")
 
-    for command in COMMANDS:
-        assert f"`/{command}" in commands
     for field in (
         "default_model",
         "kimi_region",

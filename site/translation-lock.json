@@ -102,8 +102,8 @@
     {
       "english_source": "docs/development/contracts-and-documentation.md",
       "chinese_source": "docs/development/contracts-and-documentation.zh-CN.md",
-      "english_sha256": "0d3f2c7aa2da8fbdc33ba2fff3497785bb0605bfc892f31b1e10c58bec912c70",
-      "chinese_sha256": "42e76d356ddf162a8fa800c3c34b906d7c4262c477b066a616051787f8e83678"
+      "english_sha256": "06e888c02bba54195791ef55a499f1f62f929b5712bc11e3cb26aa5b1d7965f1",
+      "chinese_sha256": "241ef12f4fc2832c131f650c759ef1591b470134184b0ca877f8e515dc755945"
     },
     {
       "english_source": "docs/development/extending-awesome.md",

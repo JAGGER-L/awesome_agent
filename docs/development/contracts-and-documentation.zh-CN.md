@@ -107,19 +107,9 @@ outcome 或 projection：
 ## 命令契约
 
 `application/commands.py` 中的 `CommandName` 和 `COMMAND_OWNERS` 是运行时权威。
-当前 catalog 有 22 个 Application 命令和四个 Ink-local 命令：
-
-```text
-Application:
-  new rename resume context compact auth model thinking workspace
-  diff undo redo tools skills mcp web memory status usage doctor config permissions
-
-Ink:
-  help theme copy quit
-```
-
-完整语法和行为见[斜杠命令参考](../reference/commands.zh-CN.md)。不要在贡献者文档中维护
-第二份手工 registry。
+请让[斜杠命令参考](../reference/commands.zh-CN.md)中的两张归属表与该映射保持一致。
+`tests/structural/test_markdown_links.py` 分别对照运行时清单检查中英文，检测缺失、重复、
+未注册和归属错误的命令。子命令表单独说明语法。贡献指南链接到权威参考，避免维护多份清单。
 
 变更命令时，校验：
 
