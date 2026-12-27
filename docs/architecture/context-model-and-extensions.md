@@ -78,8 +78,12 @@ or 10% of the effective input limit. That allocation is split:
 | workspace memory | 50% | 8,192 tokens |
 | Mem0 | 25% | 4,096 tokens |
 
-Optional sources are truncated by their source budgets and remaining capacity.
-Mandatory sources are measured whole. Explicit path snapshots share up to 25%
+Selection and rendering use different orders. After mandatory sources, reserve
+space for complete Turn pairs from newest to oldest, then whole direct commands.
+Stop at the first pair or command that does not fit in its group. Render the
+selected entries in sequence order. Other optional sources use the remaining
+space and their own caps. A warning identifies the number and sequence span of
+omitted history entries. Mandatory sources are measured whole. Explicit path snapshots share up to 25%
 of the effective input budget at Turn capture, with independent file, line,
 directory-entry, and path-count bounds.
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from math import floor
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -42,14 +44,82 @@ def calculate_context_budget(
     )
 
 
+_MESSAGE_OVERHEAD = 8
+_STRUCTURAL = "{}[]():,;\n\t"
+_JSON_ESCAPES = {
+    char: len(json.dumps(char)) - 2 for char in (*map(chr, range(32)), '"', chr(92))
+}
+
+
+def _estimate(length: int, encoded: int, structural: int) -> int:
+    divisor = 2 if structural * 5 >= length else 3
+    return (encoded + divisor - 1) // divisor
+
+
 def estimate_text(text: str) -> int:
-    if not text:
-        return 0
-    encoded = len(text.encode("utf-8"))
-    structural = sum(text.count(character) for character in "{}[]():,;\n\t")
-    divisor = 2 if structural * 5 >= len(text) else 3
-    return max(1, (encoded + divisor - 1) // divisor)
+    return _estimate(
+        len(text),
+        len(text.encode("utf-8")),
+        sum(text.count(char) for char in _STRUCTURAL),
+    )
 
 
 def estimate_messages(messages: tuple[ModelMessage, ...]) -> int:
-    return sum(estimate_text(message.model_dump_json()) + 8 for message in messages)
+    return sum(
+        estimate_text(message.model_dump_json()) + _MESSAGE_OVERHEAD
+        for message in messages
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class MessageSize:
+    """Incremental JSON costs for extending message content without rescanning it."""
+
+    length: int
+    encoded: int
+    structural: int
+
+    @classmethod
+    def measure(cls, message: ModelMessage) -> MessageSize:
+        raw = message.model_dump_json()
+        return cls(
+            len(raw),
+            len(raw.encode("utf-8")),
+            sum(raw.count(char) for char in _STRUCTURAL),
+        )
+
+    def append(self, content: str) -> MessageSize:
+        extra = json.dumps(content, ensure_ascii=False)[1:-1]
+        return MessageSize(
+            self.length + len(extra),
+            self.encoded + len(extra.encode("utf-8")),
+            self.structural + sum(extra.count(char) for char in _STRUCTURAL),
+        )
+
+    @property
+    def tokens(self) -> int:
+        return _MESSAGE_OVERHEAD + _estimate(self.length, self.encoded, self.structural)
+
+    def fitting_prefix(self, line: str, limit: int) -> int:
+        """Find a character boundary in one overlong line, including JSON escapes."""
+        chars, encoded, structural = self.length, self.encoded, self.structural
+        available = limit - _MESSAGE_OVERHEAD
+        best = 0
+        for offset, char in enumerate(line, 1):
+            escaped = _JSON_ESCAPES.get(char)
+            if escaped:
+                chars += escaped
+                encoded += escaped
+            else:
+                chars += 1
+                encoded += len(char.encode("utf-8"))
+                structural += char in _STRUCTURAL
+            if encoded > 3 * available:
+                break
+            if _estimate(chars, encoded, structural) <= available:
+                best = offset
+        return best
+
+    def can_still_fit(self, limit: int) -> bool:
+        # Density can change the divisor. Only the byte lower bound is monotonic.
+        return self.encoded <= 3 * (limit - _MESSAGE_OVERHEAD)

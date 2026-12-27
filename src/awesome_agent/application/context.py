@@ -43,6 +43,7 @@ from awesome_agent.context import (
     parse_explicit_paths,
     snapshot_explicit_paths,
 )
+from awesome_agent.context.history import eligible_history
 from awesome_agent.conversation import (
     ConversationConflict,
     ConversationService,
@@ -50,7 +51,6 @@ from awesome_agent.conversation import (
     ThreadEntryKind,
     ThreadView,
     Turn,
-    TurnStatus,
 )
 from awesome_agent.conversation.models import UsageSummary
 from awesome_agent.core.tools import ToolResult
@@ -438,6 +438,8 @@ class ApplicationContextService:
             estimated_input_tokens=prepared.estimated_input_tokens,
             effective_input_limit=prepared.effective_input_limit,
             compression_recommended=prepared.compression_recommended,
+            omitted_history_entries=prepared.omitted_history_entries,
+            omitted_history_span=prepared.omitted_history_span,
         )
 
     async def compress(
@@ -456,9 +458,14 @@ class ApplicationContextService:
             )
         reserved_input_tokens = estimate_messages(tool_tail)
         view = await self._conversation.read_thread(state["thread_id"])
+        turn = next(item for item in view.turns if item.id == state["turn_id"])
+        total = turn.budgets.total_context_tokens
         result = await self._compressor.compact(
             CompressionRequest(
                 view=view,
+                effective_input_limit=calculate_context_budget(
+                    total, total
+                ).effective_input_limit,
                 provider=cast(ProviderId, state["provider"]),
                 model=state["model"],
                 max_provider_retries=max_provider_retries,
@@ -505,7 +512,7 @@ class ApplicationContextService:
             )
         return AgentCompressionResult(
             completed=False,
-            attempted=result.status is not CompressionStatus.NOOP,
+            attempted=result.attempted,
             usage=result.usage,
             error_code=result.error_code,
         )
@@ -571,6 +578,9 @@ class ApplicationContextService:
         result = await self._compressor.compact(
             CompressionRequest(
                 view=view,
+                effective_input_limit=calculate_context_budget(
+                    self._configured_total_tokens, self._model_context_limit
+                ).effective_input_limit,
                 provider=cast(ProviderId, provider),
                 model=model,
             )
@@ -680,21 +690,9 @@ def _history_sources(view: ThreadView, turn: Turn) -> list[ContextSource]:
                 covered_sequence_end=view.summary.covered_entry_sequence,
             )
         )
-    completed_ids = {
-        identifier
-        for item in view.turns
-        if item.status is TurnStatus.COMPLETED
-        for identifier in (item.user_entry_id, item.assistant_entry_id)
-        if identifier is not None
-    }
-    for entry in view.entries:
-        if entry.sequence >= current_sequence or entry.sequence <= summary_end:
-            continue
-        if (
-            entry.kind is not ThreadEntryKind.DIRECT_COMMAND
-            and entry.id not in completed_ids
-        ):
-            continue
+    for entry, owner in eligible_history(
+        view, after=summary_end, through=current_sequence - 1
+    ):
         kind = (
             ContextSourceKind.DIRECT_COMMAND
             if entry.kind is ThreadEntryKind.DIRECT_COMMAND
@@ -714,6 +712,7 @@ def _history_sources(view: ThreadView, turn: Turn) -> list[ContextSource]:
             ContextSource(
                 kind=kind,
                 source_id=entry.id,
+                history_turn_id=owner,
                 content=content,
                 role=role,
                 covered_sequence_start=entry.sequence,
@@ -756,6 +755,8 @@ def _append_tool_tail(
         estimated_input_tokens=estimated_input_tokens,
         effective_input_limit=prepared.effective_input_limit,
         compression_recommended=prepared.compression_recommended,
+        omitted_history_entries=prepared.omitted_history_entries,
+        omitted_history_span=prepared.omitted_history_span,
     )
 
 

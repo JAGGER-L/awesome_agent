@@ -36,8 +36,8 @@
     {
       "english_source": "docs/architecture/context-model-and-extensions.md",
       "chinese_source": "docs/architecture/context-model-and-extensions.zh-CN.md",
-      "english_sha256": "8a71a7bc719807a86a41f05c6aa15b2a87934330a79b667411a072d760312f34",
-      "chinese_sha256": "688469526cbda500cc79f928d394105d86e824ad1ccebf32647ae87eca946af0"
+      "english_sha256": "9d6c65c77ad56c1c671f7ac0a6aaeadb224373851475ac47e85616506680e4b1",
+      "chinese_sha256": "c6afbe4752a802847794d8d799ad1043e90543ed1a58a3cd764a77ef0c81c2b1"
     },
     {
       "english_source": "docs/architecture/protocol-and-tui.md",
@@ -84,8 +84,8 @@
     {
       "english_source": "docs/concepts/context-and-instructions.md",
       "chinese_source": "docs/concepts/context-and-instructions.zh-CN.md",
-      "english_sha256": "1a93a689f4dc69fe0f042c0a12e719df8fd5397cec178ec0f50c2d4fc30a1cb3",
-      "chinese_sha256": "2390aa4bb28ab7f29e486567c2ab6e2fcecfc35f24030cb58bc89d04a9a4d87d"
+      "english_sha256": "bab36dc1b7df89d5a4fe29555776baa46bae227e47b5b68873ec46b4ffba34ec",
+      "chinese_sha256": "1c5fe5043d8b84f555b9baffc9dc1d785afcd4494ebf45a4a7fabac591864b81"
     },
     {
       "english_source": "docs/concepts/workspace-thread-turn.md",

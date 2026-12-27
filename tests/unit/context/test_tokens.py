@@ -7,6 +7,7 @@ from awesome_agent.context import (
     estimate_messages,
     estimate_text,
 )
+from awesome_agent.context.tokens import MessageSize
 from awesome_agent.modeling import SystemMessage, UserMessage
 
 
@@ -44,6 +45,43 @@ def test_estimator_is_deterministic_conservative_and_monotonic() -> None:
     assert estimate_text(prose + " appended") >= estimate_text(prose)
     assert estimate_text("x") >= 1
     assert estimate_text("") == 0
+
+
+def test_incremental_estimate_matches_json_with_escaping_and_density_changes() -> None:
+    content = "prefix"
+    size = MessageSize.measure(UserMessage(content=content))
+    lowered = False
+    for extra in (
+        '{"密钥":1}' * 40,
+        *("a" * 10 for _ in range(70)),
+        '\\"\r\n\t😀\x00',
+        "{}[]" * 12,
+    ):
+        before = size.tokens
+        content += extra
+        size = size.append(extra)
+        assert size.tokens == estimate_messages((UserMessage(content=content),))
+        lowered |= size.tokens < before
+    assert lowered
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'foo"\x00\t中😀\\' * 9,
+        "{}[]:" * 10 + "x" * 220,
+        "\x01\x02\x03\u2028\n\f\r\b" * 6,
+    ],
+)
+def test_incremental_character_cut_matches_full_serialization(line: str) -> None:
+    size = MessageSize.measure(UserMessage(content="base"))
+    costs = [
+        estimate_messages((UserMessage(content="base" + line[:i]),))
+        for i in range(len(line) + 1)
+    ]
+    for limit in range(min(costs) - 1, max(costs) + 1):
+        expected = max((i for i, cost in enumerate(costs) if cost <= limit), default=0)
+        assert size.fitting_prefix(line, limit) == expected
 
 
 def test_message_estimate_includes_structural_overhead() -> None:

@@ -118,6 +118,7 @@ class ContextSource(BaseModel):
     content: str = Field(max_length=1_000_000)
     role: Literal["system", "user", "assistant"] = "user"
     mandatory: bool = False
+    history_turn_id: str | None = None
     token_budget: int | None = Field(default=None, ge=1)
     covered_sequence_start: int | None = Field(default=None, ge=1)
     covered_sequence_end: int | None = Field(default=None, ge=1)
@@ -151,6 +152,8 @@ class PreparedContext(BaseModel):
     estimated_input_tokens: int = Field(ge=0)
     effective_input_limit: int = Field(gt=0)
     compression_recommended: bool
+    omitted_history_entries: int = Field(default=0, ge=0)
+    omitted_history_span: tuple[int, int] | None = None
 
 
 class ContextRequest(BaseModel):

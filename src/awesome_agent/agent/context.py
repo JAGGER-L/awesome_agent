@@ -34,6 +34,8 @@ class PreparedAgentContext:
     estimated_input_tokens: int = 0
     effective_input_limit: int = 1_000_000_000
     compression_recommended: bool = False
+    omitted_history_entries: int = 0
+    omitted_history_span: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True, slots=True)

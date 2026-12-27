@@ -268,6 +268,132 @@ async def test_multi_turn_summary_direct_command_and_paths_are_bounded_and_froze
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("fork", [False, True])
+async def test_small_window_keeps_latest_complete_turn_and_reports_omissions(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    fork: bool,
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    for i in range(4):
+        item = await conversation.begin_turn(
+            thread.id,
+            f"constraint_{i} " + ("保持文件不变" * 75),
+            _config(),
+            client_message_id=f"client_{i}",
+        )
+        await conversation.complete_turn(
+            item.id, f"result_{i} " + ("x = 1\n" * 172), UsageSummary(), "completed"
+        )
+    if fork:
+        branch = await conversation.fork_thread(workspace.key, thread.id)
+        assert branch.summary is None
+        thread = branch.thread
+    config = _config().model_copy(
+        update={"budgets": BudgetConfig(total_context_tokens=38_000)}
+    )
+    turn = await conversation.begin_turn(
+        thread.id, "now", config, client_message_id="client_new"
+    )
+    gateway = SummaryGateway()
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(cast(Any, gateway)),
+        configured_total_tokens=38_000,
+        model_context_limit=262_144,
+        product_instructions="policy",
+    )
+    context.prepare_turn(turn, "now")
+    state = new_agent_state(
+        thread_id=thread.id,
+        turn_id=turn.id,
+        workspace_key=workspace.key,
+        provider=turn.provider,
+        model=turn.model,
+        thinking_enabled=turn.thinking_enabled,
+    )
+    prepared = await context.build(state)
+    history = [
+        (message, item)
+        for message, item in zip(prepared.messages, prepared.manifest, strict=True)
+        if item["kind"] == "recent_turns"
+    ]
+    assert [message.role for message, item in history] == ["user", "assistant"]
+    assert all(not item["truncated"] for message, item in history)
+    assert "constraint_3" in history[0][0].content
+    assert "result_3" in history[1][0].content
+    assert prepared.omitted_history_entries == 6
+    assert prepared.omitted_history_span == (1, 6)
+    assert prepared.messages[-1].content.endswith("now")
+    assert (
+        estimate_messages(prepared.messages) <= prepared.effective_input_limit == 1_432
+    )
+    compacted = await context.compact_thread(
+        thread.id, provider="deepseek", model=turn.model
+    )
+    assert not compacted.attempted and gateway.calls == 0
+
+
+@pytest.mark.asyncio
+async def test_compact_obeys_live_limits_and_filters_cancelled_inputs(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    cancelled = await conversation.begin_turn(
+        thread.id, "discarded request", _config(), client_message_id="client_cancelled"
+    )
+    await conversation.cancel_turn(cancelled.id)
+    await conversation.append_direct_command(
+        thread.id, "direct evidence", {"exit_code": 0}
+    )
+    await _complete_turns(conversation, thread.id, 6)
+    requests: list[ModelRequest] = []
+
+    class CapturingSummary(SummaryGateway):
+        async def complete(self, selected: object, request: object) -> ModelTurn:
+            assert isinstance(request, ModelRequest)
+            requests.append(request)
+            return await super().complete(selected, request)
+
+    def service(limit: int) -> ApplicationContextService:
+        return ApplicationContextService(
+            conversation=conversation,
+            workspace=workspace,
+            builder=ContextBuilder(),
+            compressor=ThreadCompressor(cast(Any, CapturingSummary())),
+            configured_total_tokens=262_144,
+            model_context_limit=limit,
+            product_instructions="policy",
+        )
+
+    rejected = await service(36_411).compact_thread(
+        thread.id, provider="deepseek", model=cancelled.model
+    )
+    assert rejected.error_code == "compression_input_too_large"
+    assert not rejected.attempted and not requests
+    assert (await conversation.read_thread(thread.id)).summary is None
+    accepted = await service(38_000).compact_thread(
+        thread.id, provider="deepseek", model=cancelled.model
+    )
+    assert accepted.summary and accepted.summary.covered_entry_sequence == 6
+    assert accepted.summary.covered_turn_count == 2
+    assert len(requests) == 1 and estimate_messages(requests[0].messages) <= 1432
+    assert "discarded request" not in requests[0].messages[-1].content
+    assert "direct evidence" in requests[0].messages[-1].content
+
+
+@pytest.mark.asyncio
 async def test_history_preserves_roles_duplicate_content_and_entry_sequence(
     tmp_path: Path,
     application_database: ApplicationSQLite,

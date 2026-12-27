@@ -17,7 +17,7 @@ from awesome_agent.agent.budgets import (
     loop_exhaustion,
     model_call_decision,
 )
-from awesome_agent.agent.context import AgentRuntimeContext
+from awesome_agent.agent.context import AgentRuntimeContext, PreparedAgentContext
 from awesome_agent.agent.finalization import (
     PostAnswerDiagnostic,
     PostAnswerFinalizationRequest,
@@ -57,6 +57,27 @@ from awesome_agent.modeling import (
 _MESSAGES: TypeAdapter[tuple[ModelMessage, ...]] = TypeAdapter(tuple[ModelMessage, ...])
 
 
+async def _record_context(
+    context: AgentRuntimeContext, prepared: PreparedAgentContext, *, compressed: bool
+) -> None:
+    await context.context_snapshot_recorder(prepared.manifest)
+    await context.event_projector.project_context(
+        source_count=len(prepared.manifest),
+        estimated_tokens=prepared.estimated_input_tokens,
+        compressed=compressed,
+    )
+    if prepared.omitted_history_entries:
+        span = prepared.omitted_history_span
+        detail = f" within sequences {span[0]}-{span[1]}" if span else ""
+        await context.event_projector.project_warning(
+            code="context_history_omitted",
+            message=(
+                f"Omitted {prepared.omitted_history_entries} history entries{detail} "
+                "to fit the input limit. Restate any essential constraints."
+            ),
+        )
+
+
 async def prepare_context(
     state: AgentState,
     runtime: Runtime[AgentRuntimeContext],
@@ -74,12 +95,7 @@ async def prepare_context(
     updated["compression_reason"] = (
         "automatic" if prepared.compression_recommended else None
     )
-    await context.context_snapshot_recorder(prepared.manifest)
-    await context.event_projector.project_context(
-        source_count=len(prepared.manifest),
-        estimated_tokens=prepared.estimated_input_tokens,
-        compressed=False,
-    )
+    await _record_context(context, prepared, compressed=False)
     return updated
 
 
@@ -143,12 +159,7 @@ async def compress_context(
         updated["context_manifest"] = list(prepared.manifest)
         updated["context_estimated_tokens"] = prepared.estimated_input_tokens
         updated["context_effective_limit"] = prepared.effective_input_limit
-        await context.context_snapshot_recorder(prepared.manifest)
-        await context.event_projector.project_context(
-            source_count=len(prepared.manifest),
-            estimated_tokens=prepared.estimated_input_tokens,
-            compressed=True,
-        )
+        await _record_context(context, prepared, compressed=True)
         return updated
     error_code = result.error_code or "compression_unavailable"
     if (

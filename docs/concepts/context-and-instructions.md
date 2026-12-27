@@ -103,16 +103,23 @@ Exact defaults and limits are in the
 
 ## Compression
 
-When context approaches its threshold, Awesome can summarize older completed
-Turns while retaining recent Turns in full. The summarization prompt asks the
-model to retain goals, decisions, files changed, validation, failures,
-direct-command outcomes, and unresolved work. The result is stored with the
-sequence it covers and is itself shown in the manifest; exact wording and
-details from the summarized Turns can still be lost.
+Awesome leaves the newest four completed Turns out of compression. When space
+is tight it selects the newest complete question and answer pairs first, then
+direct commands, and reports omissions. Only selected entries reach the model.
+Restate an essential constraint if it fell outside the current input.
+
+The ordinary prompt and new summaries both exclude failed, cancelled and
+unfinished Turns from past history. The current input remains mandatory.
+Each summary request combines the previous summary with a bounded prefix of
+eligible history ending at a completed answer. A long backlog can take several
+requests. If even the first pair and preceding commands cannot fit, no summary
+request is sent and coverage stays unchanged. Existing summaries are preserved.
+The prompt asks the model to retain goals, decisions, files changed, validation,
+failures, direct-command outcomes and unresolved work. Details may still be lost.
 
 ```text
 older completed Turns --model summary--> durable Thread summary
-recent four completed Turns ---------------------------> retained verbatim
+recent four completed Turns ---------------------------> eligible as full pairs
 current/open work -------------------------------------> retained verbatim
 ```
 

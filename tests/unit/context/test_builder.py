@@ -7,9 +7,12 @@ from awesome_agent.context import (
     ContextSkillIdentity,
     ContextSource,
     ContextSourceKind,
+    builder,
     calculate_context_budget,
+    estimate_messages,
     skill_identities_from_manifest,
 )
+from awesome_agent.modeling import ModelMessage
 
 _REVIEW_IDENTITY = ContextSkillIdentity(
     name="review",
@@ -266,6 +269,44 @@ async def test_mandatory_base_plus_reserved_tool_tail_overflow_is_explicit() -> 
                 reserved_input_tokens=budget.effective_input_limit,
             )
         )
+
+
+@pytest.mark.asyncio
+async def test_repeated_line_truncation_scans_linear_message_volume(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    measured = 0
+
+    def tracked(messages: tuple[ModelMessage, ...]) -> int:
+        nonlocal measured
+        measured += sum(len(item.content) for item in messages)
+        return estimate_messages(messages)
+
+    monkeypatch.setattr(builder, "estimate_messages", tracked)
+    volumes = []
+    for rows in (500, 1000):
+        measured = 0
+        content = '行 {"a":1} 123456789\n' * rows
+        prepared = await ContextBuilder().prepare(
+            ContextRequest(
+                sources=(
+                    _source(
+                        ContextSourceKind.THREAD_SUMMARY, content, token_budget=rows * 5
+                    ),
+                ),
+                configured_total_tokens=262_144,
+                model_context_limit=262_144,
+            )
+        )
+        assert prepared.manifest[0].truncated
+        assert (
+            prepared.manifest[0].estimated_tokens
+            == estimate_messages(prepared.messages)
+            <= rows * 5
+        )
+        assert len(prepared.messages[0].content) > rows * 4
+        volumes.append(measured)
+    assert volumes[1] <= volumes[0] * 3
 
 
 @pytest.mark.asyncio

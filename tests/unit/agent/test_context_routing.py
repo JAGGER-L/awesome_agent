@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any, cast
 
 import pytest
@@ -189,6 +190,23 @@ async def _invoke(
             context=runtime,
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_omitted_history_is_visible_before_model_output() -> None:
+    projector = Projector()
+    result = await _invoke(
+        Gateway(((_completed("done"),),)),
+        Compressor(AgentCompressionResult(completed=False, attempted=False)),
+        replace(
+            _prepared(recommended=False),
+            omitted_history_entries=4,
+            omitted_history_span=(1, 4),
+        ),
+        projector,
+    )
+    assert result["final_answer"] == "done"
+    assert projector.warnings == ["context_history_omitted"]
 
 
 @pytest.mark.asyncio
