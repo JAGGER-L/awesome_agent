@@ -262,6 +262,12 @@ Tool Executor 总外层期限是该值加十秒清理预算。因此，有效的
 限制截断。内层 timeout 会报告带执行 metadata 的 `timeout`；外层期限只是后端未履行契约时
 的最后保障。
 
+工具成功返回时，进程的 `exit_code` 仍可能非零。对于 Agent 调用，模型收到一个 JSON 对象，
+包含该退出码、`timed_out`、分别脱敏的 `stdout` 和 `stderr`，以及 `stdout_truncated`
+和 `stderr_truncated`。截断标记同时覆盖捕获上限和 JSON 的 30,000 字符上限。
+Runner 超时会返回工具错误，退出状态未知，不提供部分输出。只有命令的实际结果符合
+成功条件才能报告验证通过。直接命令保留原有文本和单独的状态行。
+
 Execute observation 会在 runner 启动前立即记录。参数错误、policy hard-denial 和权限拒绝
 不会生成 observation；spawn/backend failure、timeout 和取消则会保守记录不可逆尝试可能
 已经开始。每次调用仍然最多生成一个 terminal tool event 和一条 ToolActivity。

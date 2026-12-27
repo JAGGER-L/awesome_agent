@@ -13,6 +13,7 @@ from awesome_agent.core.citations import Citation
 from awesome_agent.core.events import EventType, ToolResultPayload, ToolStartedPayload
 from awesome_agent.core.tools.context import ToolExecutionContext
 from awesome_agent.core.tools.contracts import (
+    MAX_TOOL_CONTENT_CHARS,
     ToolActivityDraft,
     ToolError,
     ToolErrorCode,
@@ -59,7 +60,7 @@ class ToolExecutor:
         registry: ToolRegistry,
         *,
         timeout_seconds: float = 30.0,
-        max_content_chars: int = 30_000,
+        max_content_chars: int = MAX_TOOL_CONTENT_CHARS,
         permission_policy: PermissionPolicy | None = None,
     ) -> None:
         self._registry = registry

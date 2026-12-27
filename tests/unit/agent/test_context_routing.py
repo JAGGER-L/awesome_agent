@@ -55,6 +55,7 @@ def test_product_instructions_define_minimal_action() -> None:
     assert "smallest set of actions" in instructions
     assert "explicitly requested verification or testing" in instructions
     assert "Never invoke a tool as a ritual" in instructions
+    assert "exit code and output meet the success criteria" in instructions
 
 
 def test_runtime_identity_source_is_authoritative_and_concise() -> None:

@@ -295,6 +295,15 @@ cut off by the ordinary 30-second tool limit. The inner timeout reports
 `timeout` with execution metadata; the outer deadline is a last resort for a
 backend that fails to honor its contract.
 
+A returned shell process can have a nonzero `exit_code` even when the tool
+invocation succeeded. For Agent calls the model receives one JSON object with
+that code, `timed_out`, separately redacted `stdout` and `stderr`, and
+`stdout_truncated` and `stderr_truncated` flags. The flags include both capture
+limits and the 30,000-character JSON limit. A runner timeout returns a tool
+error with unknown exit status and no partial output. Only claim a verification
+passed when the command's observed result meets its success criteria. Direct
+commands keep their existing text and separate status lines.
+
 An execute observation is recorded immediately before runner startup. Argument
 errors, policy hard-denial, and permission denial produce no observation;
 spawn/backend failures, timeout, and cancellation conservatively record that an

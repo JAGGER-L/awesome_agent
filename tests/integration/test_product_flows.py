@@ -5,7 +5,9 @@ import json
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import SecretStr
@@ -76,8 +78,11 @@ from awesome_agent.modeling import (
     StopReason,
     TextDelta,
     ToolCall,
+    ToolResultMessage,
     TurnCompleted,
 )
+from awesome_agent.providers.deepseek import DeepSeekProvider
+from awesome_agent.providers.kimi import KimiProvider
 
 
 class FakeGateway:
@@ -1213,16 +1218,17 @@ async def test_full_access_resolution_event_failure_is_fail_closed_and_not_repla
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("decision", "command_runs", "terminal_event"),
+    ("decision", "exit_code", "terminal_event"),
     [
-        ("allow_once", True, EventType.TOOL_COMPLETED),
-        ("deny", False, EventType.TOOL_FAILED),
+        ("allow_once", 0, EventType.TOOL_COMPLETED),
+        ("allow_once", 1, EventType.TOOL_COMPLETED),
+        ("deny", None, EventType.TOOL_FAILED),
     ],
 )
 async def test_composed_agent_execute_waits_for_application_decision(
     tmp_path: Path,
     decision: str,
-    command_runs: bool,
+    exit_code: int | None,
     terminal_event: EventType,
 ) -> None:
     home = tmp_path / "home"
@@ -1231,11 +1237,15 @@ async def test_composed_agent_execute_waits_for_application_decision(
     marker = workspace / "agent-executed.txt"
     command = (
         f'"{sys.executable}" -c "from pathlib import Path; '
-        "Path('agent-executed.txt').write_text('ran', encoding='utf-8')\""
+        "Path('agent-executed.txt').write_text('ran', encoding='utf-8'); "
+        f'raise SystemExit({exit_code or 0})"'
     )
+    gateways: list[ExecuteGateway] = []
 
     def gateway_factory(provider: ProviderId, model: str) -> ModelGateway:
-        return cast(ModelGateway, ExecuteGateway(provider, model, command))
+        gateway = ExecuteGateway(provider, model, command)
+        gateways.append(gateway)
+        return cast(ModelGateway, gateway)
 
     sink = CollectingEventSink()
     application = await compose_local_application(
@@ -1275,7 +1285,7 @@ async def test_composed_agent_execute_waits_for_application_decision(
     assert resolved.accepted
     view = await _wait_for_thread(application, thread_id, entries=2)
 
-    assert marker.exists() is command_runs
+    assert marker.exists() is (exit_code is not None)
     assert view.entries[-1].content == "done"
     assert any(
         event.event_type is EventType.INTERACTION_REQUIRED for event in sink.events
@@ -1287,6 +1297,46 @@ async def test_composed_agent_execute_waits_for_application_decision(
     assert event_types.count(EventType.TOOL_STARTED) == 1
     assert event_types.count(terminal_event) == 1
     await application.shutdown()
+    request = next(
+        request
+        for gateway in gateways
+        for request in gateway.requests
+        if isinstance(request.messages[-1], ToolResultMessage)
+    )
+    observation = request.messages[-1]
+    assert isinstance(observation, ToolResultMessage)
+    if exit_code is None:
+        assert observation.is_error
+        return
+    assert not observation.is_error
+    for adapter, model in (
+        (DeepSeekProvider, "deepseek/deepseek-v4-flash"),
+        (KimiProvider, "kimi/kimi-k2.6"),
+    ):
+        client = MagicMock()
+        stream = MagicMock()
+        stream.__aiter__.return_value = [
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(content="done"), finish_reason="stop"
+                    )
+                ]
+            )
+        ]
+        create = AsyncMock(return_value=stream)
+        client.chat.completions.create = create
+        provider = adapter(api_key="fake-key", model=model, client=client)
+        events = [event async for event in provider.stream(request)]
+        assert isinstance(events[-1], TurnCompleted)
+        create.assert_awaited_once()
+        assert create.await_args is not None
+        tool_message = create.await_args.kwargs["messages"][-1]
+        assert tool_message["role"] == "tool"
+        assert tool_message["content"] == observation.content
+        result = json.loads(tool_message["content"])
+        assert result["exit_code"] == exit_code
+        assert result["stdout"] == result["stderr"] == ""
 
 
 @pytest.mark.asyncio

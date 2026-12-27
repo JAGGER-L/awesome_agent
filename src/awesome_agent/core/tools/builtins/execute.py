@@ -18,8 +18,10 @@ from awesome_agent.core.tools.context import (
     ToolHandler,
 )
 from awesome_agent.core.tools.contracts import (
+    MAX_TOOL_CONTENT_CHARS,
     ToolArguments,
     ToolErrorCode,
+    ToolExecutionOrigin,
     ToolInvocationDescription,
     ToolOutput,
     ToolPresentation,
@@ -29,7 +31,7 @@ from awesome_agent.core.tools.policy import (
     resolve_workspace_path,
     validate_workspace_path_syntax,
 )
-from awesome_agent.core.tools.process import ShellExecutionBackend
+from awesome_agent.core.tools.process import ProcessResult, ShellExecutionBackend
 from awesome_agent.safety.redaction import redact_text
 
 _EXECUTE_CLEANUP_BUDGET_SECONDS = 10.0
@@ -118,6 +120,60 @@ def _shell_argv(command: str) -> list[str]:
     return ["/bin/sh", "-lc", command]
 
 
+def _bounded_stream(text: str, budget: int) -> str:
+    """Fit the escaped JSON payload without splitting an escape sequence."""
+    if len(json.dumps(text[:budget], ensure_ascii=False)) - 2 <= budget:
+        return text[:budget]
+    low, high = 0, min(budget, len(text))
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(json.dumps(text[:mid], ensure_ascii=False)) - 2 <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low]
+
+
+def _process_observation(
+    result: ProcessResult,
+    stdout: str,
+    stderr: str,
+    *,
+    origin: ToolExecutionOrigin,
+) -> tuple[str | None, dict[str, JsonValue]]:
+    facts: dict[str, JsonValue] = {
+        "exit_code": None if result.timed_out else result.exit_code,
+        "timed_out": result.timed_out,
+        "stdout_truncated": result.stdout_truncated,
+        "stderr_truncated": result.stderr_truncated,
+    }
+    if result.timed_out or origin is ToolExecutionOrigin.DIRECT:
+        return None, facts
+
+    def encode(out: str, err: str) -> str:
+        return json.dumps(
+            {**facts, "stdout": out, "stderr": err},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+
+    if len(stdout) + len(stderr) <= MAX_TOOL_CONTENT_CHARS:
+        complete = encode(stdout, stderr)
+        if len(complete) <= MAX_TOOL_CONTENT_CHARS:
+            return complete, facts
+
+    # Share the available space, giving each stream any unused space from the other.
+    # Changing a truncation flag from false to true can only shorten the envelope.
+    space = MAX_TOOL_CONTENT_CHARS - len(encode("", ""))
+    stdout_size = len(json.dumps(stdout[:space], ensure_ascii=False)) - 2
+    stderr_size = len(json.dumps(stderr[:space], ensure_ascii=False)) - 2
+    out = _bounded_stream(stdout, max(space // 2, space - stderr_size))
+    err = _bounded_stream(stderr, max(space - space // 2, space - stdout_size))
+    facts["stdout_truncated"] = result.stdout_truncated or len(out) < len(stdout)
+    facts["stderr_truncated"] = result.stderr_truncated or len(err) < len(stderr)
+    return encode(out, err), facts
+
+
 def create_execute_handler(
     journal: ChangeJournal,
     process_runner: ShellExecutionBackend,
@@ -170,25 +226,22 @@ def create_execute_handler(
         )
         stdout = redact_text(result.stdout)
         stderr = redact_text(result.stderr)
-        metadata: dict[str, JsonValue] = {
-            "exit_code": result.exit_code,
-            "timed_out": result.timed_out,
-            "stdout_truncated": result.stdout_truncated,
-            "stderr_truncated": result.stderr_truncated,
-            "duration_ms": result.duration_ms,
-            "redacted": stdout.redacted or stderr.redacted,
-        }
+        observation, metadata = _process_observation(
+            result, stdout.text, stderr.text, origin=context.origin
+        )
+        metadata["duration_ms"] = result.duration_ms
+        metadata["redacted"] = stdout.redacted or stderr.redacted
         if result.timed_out:
             raise ExpectedToolFailure(
                 ToolErrorCode.TIMEOUT,
-                "Command execution timed out.",
+                "Command execution timed out (timed_out=true, exit_code=unknown).",
                 metadata=metadata,
             )
         content = stdout.text
         if stderr.text:
             content = f"{content}\n[stderr]\n{stderr.text}" if content else stderr.text
         return ToolOutput(
-            content=content,
+            content=observation if observation is not None else content,
             metadata=metadata,
             presentation=ToolPresentation(
                 verb="Run",
