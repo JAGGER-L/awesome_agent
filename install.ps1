@@ -458,8 +458,7 @@ set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
     finally {
         $env:PYTHONPATH = $OldPythonPath
     }
-    $NodeMajor = (& $Node -p `
-        'process.versions.node.split(String.fromCharCode(46))[0]').Trim()
+    $StagedNodeVersion = (& $Node -p 'process.versions.node').Trim()
     Assert-NativeSuccess "private Node version check"
     $OldPath = $env:PATH
     try {
@@ -471,7 +470,7 @@ set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
     finally {
         $env:PATH = $OldPath
     }
-    if ($PythonVersion -ne $Version -or $NodeMajor -ne "22" -or
+    if ($PythonVersion -ne $Version -or $StagedNodeVersion -ne $NodeVersion -or
         $CliVersion -ne $Version) {
         throw "Staged application version validation failed."
     }

@@ -163,7 +163,7 @@ function harness(overrides: Partial<CliDependencies> = {}) {
     argv: [],
     cwd: () => "E:\\workspace",
     env: {},
-    nodeVersion: "22.18.0",
+    nodeVersion: "22.23.1",
     stdinIsTTY: true,
     stdoutIsTTY: true,
     stdoutColorDepth: 24,
@@ -623,10 +623,14 @@ describe("runCli", () => {
     ).resolves.toBe(false);
   });
 
-  it("rejects Node versions older than 22", async () => {
-    const value = harness({ nodeVersion: "20.19.0" });
+  it.each([
+    "20.19.0",
+    "22.0.0",
+    "22.23.0",
+  ])("rejects Node %s before starting Core", async (nodeVersion) => {
+    const value = harness({ nodeVersion });
     await expect(runCli(value.dependencies)).resolves.toBe(2);
-    expect(value.stderr.join("")).toContain("Node.js 22 or newer");
+    expect(value.stderr.join("")).toContain("Node.js 22.23.1 or newer");
     expect(value.dependencies.startSurface).not.toHaveBeenCalled();
   });
 

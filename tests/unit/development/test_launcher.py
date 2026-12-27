@@ -87,7 +87,7 @@ def test_default_paths_stay_under_ignored_development_root(
         assert isinstance(env, dict)
         calls.append((argv, cwd, str(env.get("AWESOME_HOME", "")), str(env["PATH"])))
         if argv[-1] == "--version":
-            return subprocess.CompletedProcess(argv, 0, stdout="v22.18.0\n")
+            return subprocess.CompletedProcess(argv, 0, stdout="v22.23.1\n")
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr(launcher, "run_process", run)
@@ -115,7 +115,7 @@ def test_explicit_home_is_preserved(
 
     def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
         if argv[-1] == "--version":
-            return subprocess.CompletedProcess(argv, 0, stdout="v22.0.0")
+            return subprocess.CompletedProcess(argv, 0, stdout="v24.0.0")
         env = options["env"]
         assert isinstance(env, dict)
         observed.append({"AWESOME_HOME": str(env.get("AWESOME_HOME", ""))})
@@ -128,7 +128,7 @@ def test_explicit_home_is_preserved(
 
 @pytest.mark.parametrize(
     ("missing", "message"),
-    [("node", "Install Node.js 22"), ("npm", "Install Node.js 22")],
+    [("node", "Install Node.js 22.23.1"), ("npm", "Install Node.js 22.23.1")],
 )
 def test_missing_node_or_npm_is_actionable(
     tmp_path: Path,
@@ -149,7 +149,11 @@ def test_missing_node_or_npm_is_actionable(
     assert message in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "version", ["v20.19.0", "v22.0.0", "v22.23.0", "v22.23", "22.23.1-rc.1", "unknown"]
+)
 def test_unsupported_node_version_is_actionable(
+    version: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -161,12 +165,10 @@ def test_unsupported_node_version_is_actionable(
     monkeypatch.setattr(
         launcher,
         "run_process",
-        lambda *args, **kwargs: subprocess.CompletedProcess(
-            args[0], 0, stdout="v20.19.0"
-        ),
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, stdout=version),
     )
     assert launcher.main([]) == 2
-    assert "Node.js 22 or newer" in capsys.readouterr().err
+    assert "Node.js 22.23.1 or newer" in capsys.readouterr().err
 
 
 def test_missing_dependencies_report_exact_recovery_commands(
@@ -181,7 +183,7 @@ def test_missing_dependencies_report_exact_recovery_commands(
         launcher,
         "run_process",
         lambda *args, **kwargs: subprocess.CompletedProcess(
-            args[0], 0, stdout="v22.0.0"
+            args[0], 0, stdout="v24.0.0"
         ),
     )
 
@@ -203,7 +205,7 @@ def test_build_failure_and_tui_exit_code_are_propagated(
     monkeypatch.setattr(launcher, "find_executable", lambda name: name)
     results = iter(
         (
-            subprocess.CompletedProcess(["node"], 0, stdout="v22.0.0"),
+            subprocess.CompletedProcess(["node"], 0, stdout="v24.0.0"),
             subprocess.CompletedProcess(["npm"], 7),
         )
     )
@@ -212,7 +214,7 @@ def test_build_failure_and_tui_exit_code_are_propagated(
 
     results = iter(
         (
-            subprocess.CompletedProcess(["node"], 0, stdout="v22.0.0"),
+            subprocess.CompletedProcess(["node"], 0, stdout="v24.0.0"),
             subprocess.CompletedProcess(["npm"], 0),
             subprocess.CompletedProcess(["node"], 3),
         )
@@ -235,7 +237,7 @@ def test_keyboard_interrupt_returns_shell_interrupt_code(
         del args, kwargs
         calls += 1
         if calls == 1:
-            return subprocess.CompletedProcess(["node"], 0, stdout="v22.0.0")
+            return subprocess.CompletedProcess(["node"], 0, stdout="v24.0.0")
         if calls == 2:
             return subprocess.CompletedProcess(["npm"], 0)
         raise KeyboardInterrupt

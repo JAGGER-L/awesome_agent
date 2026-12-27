@@ -562,11 +562,11 @@ chmod 755 "$CORE_BIN/awesome-core"
 
 PYTHON_VERSION=$(PYTHONPATH="$SITE_PACKAGES" "$PYTHON" -c \
     'from awesome_agent.version import PRODUCT_VERSION; print(PRODUCT_VERSION)')
-NODE_MAJOR=$("$NODE" -p 'process.versions.node.split(".")[0]')
+STAGED_NODE_VERSION=$("$NODE" -p 'process.versions.node')
 CLI_VERSION=$(PATH="$CORE_BIN:$PATH" \
     "$NODE" "$STAGED_APP/tui/dist/cli/index.js" --version)
 [ "$PYTHON_VERSION" = "$VERSION" ] || fail "private Core version check failed"
-[ "$NODE_MAJOR" = "22" ] || fail "private Node version check failed"
+[ "$STAGED_NODE_VERSION" = "$NODE_VERSION" ] || fail "private Node version check failed"
 [ "$CLI_VERSION" = "$VERSION" ] || fail "public CLI version check failed"
 echo "validated"
 

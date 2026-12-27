@@ -455,7 +455,7 @@ describe("networkless candidate product flow", () => {
         argv: [],
         cwd: () => workspace,
         env: environment,
-        nodeVersion: "22.18.0",
+        nodeVersion: "22.23.1",
         stdinIsTTY: true,
         stdoutIsTTY: true,
         stdoutColorDepth: 24,

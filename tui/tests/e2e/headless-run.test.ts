@@ -79,7 +79,7 @@ describe("headless CLI through the real private Core", () => {
         PYTHONUNBUFFERED: "1",
         UV_NO_SYNC: "1",
       },
-      nodeVersion: "22.18.0",
+      nodeVersion: "22.23.1",
       stdinIsTTY: false,
       stdoutIsTTY: false,
       stdoutColorDepth: undefined,

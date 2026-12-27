@@ -48,7 +48,7 @@ def _command(name: str) -> str:
     resolved = find_executable(name)
     if resolved is None:
         raise DevelopmentLaunchError(
-            "Install Node.js 22 or newer, which includes npm, then retry."
+            "Install Node.js 22.23.1 or newer, which includes npm, then retry."
         )
     return resolved
 
@@ -63,10 +63,14 @@ def _node_version(node: str, *, root: Path, environment: dict[str, str]) -> None
         text=True,
     )
     version = result.stdout.strip()
-    match = re.fullmatch(r"v?(\d+)(?:\.\d+){0,2}", version)
-    if result.returncode != 0 or match is None or int(match.group(1)) < 22:
+    match = re.fullmatch(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})", version)
+    if (
+        result.returncode != 0
+        or match is None
+        or tuple(map(int, match.groups())) < (22, 23, 1)
+    ):
         raise DevelopmentLaunchError(
-            "awesome-dev requires Node.js 22 or newer. Install it and retry."
+            "awesome-dev requires Node.js 22.23.1 or newer. Install it and retry."
         )
 
 

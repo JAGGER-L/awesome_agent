@@ -120,8 +120,8 @@
     {
       "english_source": "docs/development/setup.md",
       "chinese_source": "docs/development/setup.zh-CN.md",
-      "english_sha256": "f2d6951e650468c2633459745dc69de35c225725953c4665e90385e9bb98ee86",
-      "chinese_sha256": "81facf3245951007a06b6698f67c629fc5a56c1bc83c8929ddf64d73c7b2b52a"
+      "english_sha256": "5d7886ec4775a34fd0ff78b25b665343fba2c9b2d0833da5be7131cf4a89dcad",
+      "chinese_sha256": "79c6d8376919c26eb06c19c0cda13456f3e3918642ff9a1756a9b2902a6c913d"
     },
     {
       "english_source": "docs/development/testing.md",

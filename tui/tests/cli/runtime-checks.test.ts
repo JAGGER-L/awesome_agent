@@ -8,7 +8,13 @@ import {
 } from "../../src/cli/runtime-checks.js";
 
 describe("runtime checks", () => {
-  it.each(["22.0.0", "23.1.0", "v24.0.0"])("accepts Node %s", (version) => {
+  it.each([
+    "22.23.1",
+    "v22.23.2",
+    "22.24.0",
+    "23.1.0",
+    "v24.0.0",
+  ])("accepts Node %s", (version) => {
     expect(() => assertSupportedNode(version)).not.toThrow();
   });
 
@@ -29,7 +35,16 @@ describe("runtime checks", () => {
     ).toBe("C:\\fixture\\awesome-core.cmd");
   });
 
-  it.each(["20.19.0", "21.9.0", "unknown"])("rejects Node %s", (version) => {
+  it.each([
+    "20.19.0",
+    "21.9.0",
+    "v22.0.0",
+    "22.19.9",
+    "v22.23.0",
+    "22.23",
+    "22.23.1-rc.1",
+    "unknown",
+  ])("rejects Node %s", (version) => {
     expect(() => assertSupportedNode(version)).toThrow(RuntimeCheckError);
   });
 

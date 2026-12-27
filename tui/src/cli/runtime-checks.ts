@@ -12,10 +12,18 @@ export class RuntimeCheckError extends Error {
 }
 
 export function assertSupportedNode(version: string): void {
-  const match = /^v?(\d+)(?:\.|$)/u.exec(version);
-  if (!match || Number(match[1]) < 22) {
-    throw new RuntimeCheckError("AWESOME requires Node.js 22 or newer.");
+  const match = /^v?(\d{1,9})\.(\d{1,9})\.(\d{1,9})$/u.exec(version);
+  if (match) {
+    const major = Number(match[1]);
+    const minor = Number(match[2]);
+    const patch = Number(match[3]);
+    if (
+      major > 22 ||
+      (major === 22 && (minor > 23 || (minor === 23 && patch >= 1)))
+    )
+      return;
   }
+  throw new RuntimeCheckError("AWESOME requires Node.js 22.23.1 or newer.");
 }
 
 export function assertInteractiveTerminal(

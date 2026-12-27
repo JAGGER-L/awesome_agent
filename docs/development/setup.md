@@ -151,9 +151,10 @@ Do not substitute `npm install`; it can change the lockfile.
 
 ### Node is rejected
 
-Use Node 22.23.1 or a newer compatible release. `awesome-dev` checks major 22
-or newer, while the package engine and CI provide the stricter supported
-baseline.
+Run `node --version` in the same terminal. Both `awesome-dev` and the TUI
+require a stable Node release of at least 22.23.1, matching the package
+engine. Installers verify their private runtime against the exact pinned
+version. After changing Node, open a new terminal and check again.
 
 ### TUI build fails on version check
 
