@@ -3,6 +3,16 @@ import { graphemes } from "../composer/graphemes.js";
 import { displayWidth } from "../composer/viewport.js";
 import type { PendingInteraction } from "./model.js";
 
+export function escapeAction(
+  interaction: PendingInteraction,
+): "exit options" | "deny" | undefined {
+  if (interaction.interaction_kind === "recovery_decision")
+    return "exit options";
+  return interaction.choices.some((choice) => choice.decision === "deny")
+    ? "deny"
+    : undefined;
+}
+
 // The approval target is ephemeral. Do not copy it into transcript state.
 export function approvalPages(
   interaction: PendingInteraction,

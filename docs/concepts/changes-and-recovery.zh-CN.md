@@ -72,6 +72,10 @@ open --> applied ------> undone
 结果不确定的文件修改、shell、MCP 或 Web 调用，Awesome 绝不会透明重放或假定失败。
 用户必须在“让这种不确定性保持可见的情况下重试剩余 Turn”和“中止 Turn”之间选择。
 
+在恢复面板按 Esc 可查看退出选项，默认返回原来的选择。
+选择 **Exit and decide next time** 将关闭程序，保留检查点，下次启动再决定。
+在工具审批和 Full access 确认面板，提供拒绝选项时，Esc 仍表示拒绝。
+
 Abort 会把未完成 Turn 标记为失败，不再继续。它不会回滚文件系统或外部系统，也不会擦除
 Change Journal 证据。
 

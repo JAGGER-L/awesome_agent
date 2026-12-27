@@ -16,6 +16,7 @@ export function SelectionPanel({
   submitting = false,
   message,
   sectionForOption,
+  escapeLabel = "cancel",
   children,
 }: {
   readonly title: string;
@@ -28,6 +29,7 @@ export function SelectionPanel({
   readonly sectionForOption?:
     | ((value: string) => string | undefined)
     | undefined;
+  readonly escapeLabel?: string | null;
   readonly children?: ReactNode;
 }) {
   const theme = useTheme();
@@ -58,7 +60,9 @@ export function SelectionPanel({
         sectionForOption={sectionForOption}
       />
       <Text color={theme.muted}>
-        {submitting ? "Submitting…" : "↑↓ select · Enter confirm · Esc cancel"}
+        {submitting
+          ? "Submitting…"
+          : `↑↓ select · Enter confirm${escapeLabel ? ` · Esc ${escapeLabel}` : ""}`}
       </Text>
       {message ? <Text color={theme.danger}>{message}</Text> : null}
     </Box>

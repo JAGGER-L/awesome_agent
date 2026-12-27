@@ -1,6 +1,6 @@
 import type { PendingInteraction } from "../interaction/model.js";
 import { useMemo } from "react";
-import { approvalPages } from "../interaction/approval-review.js";
+import { approvalPages, escapeAction } from "../interaction/approval-review.js";
 import { SelectionPanel } from "./interactions/index.js";
 
 export function InteractionPrompt({
@@ -8,6 +8,7 @@ export function InteractionPrompt({
   selected,
   width = 80,
   reviewPage = 0,
+  exitSelection,
   submitting = false,
   message,
 }: {
@@ -15,6 +16,7 @@ export function InteractionPrompt({
   readonly selected: number;
   readonly width?: number;
   readonly reviewPage?: number;
+  readonly exitSelection?: 0 | 1 | undefined;
   readonly submitting?: boolean;
   readonly message?: string;
 }) {
@@ -22,6 +24,31 @@ export function InteractionPrompt({
     () => approvalPages(interaction, width),
     [interaction, width],
   );
+  if (exitSelection !== undefined) {
+    return (
+      <SelectionPanel
+        width={width}
+        title="Leave this recovery pending?"
+        submitting={submitting}
+        selected={exitSelection}
+        message={message}
+        escapeLabel="back"
+        options={[
+          {
+            value: "back",
+            label: "Return to recovery",
+            selected: exitSelection === 0,
+          },
+          {
+            value: "exit",
+            selected: exitSelection === 1,
+            label: "Exit and decide next time",
+            description: "Keep the checkpoint and current files.",
+          },
+        ]}
+      />
+    );
+  }
   const index = Math.min(reviewPage, pages.length - 1);
   const title = pages[index] ?? "";
   return (
@@ -41,6 +68,7 @@ export function InteractionPrompt({
             ? "danger"
             : "neutral"
       }
+      escapeLabel={escapeAction(interaction) ?? null}
       selected={selected}
       options={interaction.choices.map((choice, index) => ({
         value: choice.decision,

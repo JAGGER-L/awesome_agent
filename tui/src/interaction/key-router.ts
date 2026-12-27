@@ -1,6 +1,6 @@
 import { mapComposerKey } from "../composer/keymap.js";
 import type { ComposerAction } from "../composer/model.js";
-import { approvalPages } from "./approval-review.js";
+import { approvalPages, escapeAction } from "./approval-review.js";
 import type { TerminalUiState } from "./model.js";
 
 export interface TerminalKey {
@@ -26,6 +26,8 @@ export type TerminalIntent =
   | { readonly type: "selection.set"; readonly selected: number }
   | { readonly type: "selection.confirm" }
   | { readonly type: "approval.review"; readonly page: number }
+  | { readonly type: "recovery.options"; readonly selected: 0 | 1 | undefined }
+  | { readonly type: "recovery.exit" }
   | { readonly type: "approval.deny" }
   | { readonly type: "trust.deny" }
   | { readonly type: "state_reset.deny" }
@@ -105,9 +107,24 @@ export function routeTerminalKey(
       break;
     case "approval":
       if (!mode.submitting) {
-        intent = routeSelectionKey(key, false);
-        if (key.escape) intent = { type: "approval.deny" };
-        else if (key.leftArrow || key.rightArrow || key.home || key.end) {
+        if (mode.exitSelection !== undefined) {
+          if (key.escape || (key.return && mode.exitSelection === 0)) {
+            intent = { type: "recovery.options", selected: undefined };
+          } else if (key.upArrow || key.downArrow) {
+            intent = {
+              type: "recovery.options",
+              selected: mode.exitSelection === 0 ? 1 : 0,
+            };
+          } else if (key.return) intent = { type: "recovery.exit" };
+          break;
+        }
+        intent = routeSelectionKey(key, true);
+        if (key.escape) {
+          const action = escapeAction(mode.interaction);
+          if (action === "exit options")
+            intent = { type: "recovery.options", selected: 0 };
+          if (action === "deny") intent = { type: "approval.deny" };
+        } else if (key.leftArrow || key.rightArrow || key.home || key.end) {
           const last =
             approvalPages(mode.interaction, state.composer.viewport.width)
               .length - 1;

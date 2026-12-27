@@ -730,6 +730,21 @@ export function App({
           });
           dispatch({ type: "notice.clear" });
         },
+        onRecoveryExit: () => {
+          const mode = uiRef.current.mode;
+          if (
+            mode.kind !== "approval" ||
+            mode.submitting ||
+            mode.exitSelection !== 1 ||
+            mode.interaction.interaction_kind !== "recovery_decision" ||
+            !lifecycle
+          )
+            return;
+          dispatch({ type: "mode.approval.submitting", submitting: true });
+          runTerminalAction(async () => {
+            await lifecycle.requestExit("quit_command");
+          });
+        },
         onDeny: () => {
           const mode = uiRef.current.mode;
           if (mode.kind !== "approval") return;
@@ -748,6 +763,7 @@ export function App({
     },
     [
       handleLifecycle,
+      lifecycle,
       completeCommand,
       dispatch,
       interactions,
@@ -764,6 +780,7 @@ export function App({
       interaction={ui.mode.interaction}
       width={columns}
       reviewPage={ui.mode.reviewPage ?? 0}
+      exitSelection={ui.mode.exitSelection}
       selected={ui.mode.selected}
       submitting={ui.mode.submitting}
       {...(ui.mode.message === undefined ? {} : { message: ui.mode.message })}
@@ -889,6 +906,7 @@ function handleTerminalIntent(
     readonly onCommandComplete: () => void;
     readonly onQueueRecall: () => void;
     readonly onDeny: () => void;
+    readonly onRecoveryExit: () => void;
     readonly onSecretSubmit: () => void;
     readonly onLifecycle: (input: string, key: TerminalKey) => void;
   },
@@ -908,6 +926,15 @@ function handleTerminalIntent(
       break;
     case "approval.review":
       handlers.dispatch({ type: "mode.approval.review", page: intent.page });
+      break;
+    case "recovery.options":
+      handlers.dispatch({
+        type: "mode.recovery.options",
+        selected: intent.selected,
+      });
+      break;
+    case "recovery.exit":
+      handlers.onRecoveryExit();
       break;
     case "approval.deny":
       handlers.onDeny();

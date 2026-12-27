@@ -191,6 +191,9 @@ Change Journal 为内置文件 mutation 创建快照。shell 执行会记录一�
 MCP 或 Web 调用可能已经执行时，Abort 排在第一位；Retry 可能重复剩余副作用。决定前检查
 受影响文件和外部目标。Awesome 绝不会透明重放结果不确定的调用。
 
+暂时无法判断时，按 Esc 后选择 **Exit and decide next time** 退出。
+再次按 Esc 可回到恢复选择。这两种快捷操作都不会发送 Abort。
+
 ### Awesome 要求重置本地状态
 
 检查确认面板。**Reset local state and continue** 会删除本地会话、Workspace 信任、checkpoint 和 undo 历史，同时保留 API Key、配置、Skills 以及 Local/Cloud Memory 设置。默认选中 Exit。直接按 Enter 或 Escape 可在不更改状态的情况下离开。

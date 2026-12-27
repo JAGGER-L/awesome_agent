@@ -48,6 +48,11 @@ export function terminalUiReducer(
         ...mode,
         message: action.message,
       }));
+    case "mode.recovery.options":
+      return updateApproval(state, (mode) => ({
+        ...mode,
+        exitSelection: action.selected,
+      }));
     case "mode.approval.review":
       return updateApproval(state, (mode) => ({
         ...mode,

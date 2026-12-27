@@ -78,8 +78,8 @@
     {
       "english_source": "docs/concepts/changes-and-recovery.md",
       "chinese_source": "docs/concepts/changes-and-recovery.zh-CN.md",
-      "english_sha256": "1dea1ce456769909a11371323b14395730b8960e3efa53839cf38800fc60fcb9",
-      "chinese_sha256": "e3d11531344a63fffe4897d931b3dc81bc2ce61fe929c2e5f7ddd2515a64dfcc"
+      "english_sha256": "4168a37ac313fb16c985b9c56832f28ab30ea00c63e4ef474389d8b2bade5582",
+      "chinese_sha256": "f741e85ca97b687624fab9c931e5777f4248178397cd3ed8d828d8f86f7535a1"
     },
     {
       "english_source": "docs/concepts/context-and-instructions.md",
@@ -264,8 +264,8 @@
     {
       "english_source": "docs/user-guide/troubleshooting.md",
       "chinese_source": "docs/user-guide/troubleshooting.zh-CN.md",
-      "english_sha256": "af28393d16cb59d9b2beeb9157076927ccac644d4fe128c6be8c936aeed65fcb",
-      "chinese_sha256": "b7a72a7e9f6d36b2eed64965010b788248b11ed4671e0e2e2207c5180d136c48"
+      "english_sha256": "a805de852f1049770764fa057355eed5db7ceaab37eb64a3499c8b98bc949613",
+      "chinese_sha256": "819040564fbc1c88c92a4d0a393d4c24018f6cc247ff3f10c059d96a152d0b7b"
     },
     {
       "english_source": "site/content/index.mdx",

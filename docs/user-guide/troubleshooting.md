@@ -304,6 +304,9 @@ Abort is listed first; Retry may repeat remaining side effects. Inspect affected
 files and external targets before deciding. Awesome never transparently replays
 an uncertain call.
 
+To defer, press Esc and choose **Exit and decide next time**. Esc again
+returns to the recovery choices. Neither shortcut sends Abort.
+
 ### Awesome asks to reset local state
 
 Review the confirmation panel. **Reset local state and continue** removes local

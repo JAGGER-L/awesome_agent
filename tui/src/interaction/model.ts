@@ -85,6 +85,7 @@ export type UiMode =
       readonly kind: "approval";
       readonly interaction: PendingInteraction;
       readonly reviewPage?: number;
+      readonly exitSelection?: 0 | 1 | undefined;
       readonly selected: number;
       readonly submitting: boolean;
       readonly message?: string | undefined;
@@ -113,6 +114,10 @@ export type TerminalUiAction =
   | {
       readonly type: "mode.secret.message";
       readonly message?: string | undefined;
+    }
+  | {
+      readonly type: "mode.recovery.options";
+      readonly selected: 0 | 1 | undefined;
     }
   | { readonly type: "mode.approval.review"; readonly page: number }
   | { readonly type: "mode.approval.submitting"; readonly submitting: boolean }
