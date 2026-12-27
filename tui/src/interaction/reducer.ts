@@ -48,6 +48,11 @@ export function terminalUiReducer(
         ...mode,
         message: action.message,
       }));
+    case "mode.approval.review":
+      return updateApproval(state, (mode) => ({
+        ...mode,
+        reviewPage: action.page,
+      }));
     case "mode.approval.submitting":
       return updateApproval(state, (mode) => ({
         ...mode,

@@ -762,6 +762,8 @@ export function App({
   const inputSurface = cancelling ? null : ui.mode.kind === "approval" ? (
     <InteractionPrompt
       interaction={ui.mode.interaction}
+      width={columns}
+      reviewPage={ui.mode.reviewPage ?? 0}
       selected={ui.mode.selected}
       submitting={ui.mode.submitting}
       {...(ui.mode.message === undefined ? {} : { message: ui.mode.message })}
@@ -903,6 +905,9 @@ function handleTerminalIntent(
       break;
     case "selection.confirm":
       handlers.onSelect();
+      break;
+    case "approval.review":
+      handlers.dispatch({ type: "mode.approval.review", page: intent.page });
       break;
     case "approval.deny":
       handlers.onDeny();

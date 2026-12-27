@@ -244,6 +244,13 @@ does not silently broaden from “edit files” to “remove a tree.”
 
 Run a host-shell command from a validated workspace directory.
 
+When approval is required, inspect the workspace-relative directory, timeout
+and quoted command. Ink escapes control characters. Use Left/Right to page
+through the full target and Home/End to jump to either end. Up/Down changes
+the decision. Enter defaults to Deny. The 2,000-character activity preview
+may end in an ellipsis. It never shortens the command passed to the runner.
+An unreviewable directory prompt is rejected before launch.
+
 | Argument | Type | Default | Limits/semantics |
 | --- | --- | --- | --- |
 | `command` | string | required | 1–8,000 characters |

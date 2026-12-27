@@ -135,6 +135,7 @@ class ToolInvocationDescription(BaseModel):
     display_target: str | None = Field(default=None, max_length=2_000)
     approval_operation: str = Field(min_length=1, max_length=128)
     approval_target: str = Field(min_length=1, max_length=8_000)
+    approval_prompt: str | None = Field(default=None, min_length=1, max_length=2_000)
 
 
 class ToolResult(BaseModel):

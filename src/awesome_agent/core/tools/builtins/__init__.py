@@ -16,6 +16,7 @@ from awesome_agent.core.tools.builtins.execute import (
     ExecuteArguments,
     admit_execute,
     create_execute_handler,
+    describe_execute,
     resolve_execute_timeout,
 )
 from awesome_agent.core.tools.builtins.listing import LsArguments, list_directory
@@ -285,11 +286,7 @@ def register_modifying_tools(
             capability=ToolCapability.SHELL_EXECUTE,
             verb="Run",
             read_only=False,
-            describe=_field_describer(
-                verb="Run",
-                operation="run",
-                field="command",
-            ),
+            describe=describe_execute,
             admit=admit_execute,
             replay_safety=ToolReplaySafety.NON_REPLAYABLE,
             timeout_resolver=resolve_execute_timeout,

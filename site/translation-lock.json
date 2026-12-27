@@ -180,8 +180,8 @@
     {
       "english_source": "docs/reference/built-in-tools.md",
       "chinese_source": "docs/reference/built-in-tools.zh-CN.md",
-      "english_sha256": "bfa31d99c036f6d713c748f5a66a97b73da65a84188df288ab9985989f4eac5b",
-      "chinese_sha256": "8d01f09978a77d9027ccc74814921a86f9af354df32718b864702ff7c7b2555d"
+      "english_sha256": "f9e5f20c4f9e414d4299d3a11e81e4be5714a4d618aee36c150070cf6182b52d",
+      "chinese_sha256": "aafa5721c961a7016317f3d25f071fe982f8b0b1f901bd367c0fb84db6eb0a15"
     },
     {
       "english_source": "docs/reference/cli.md",
@@ -210,8 +210,8 @@
     {
       "english_source": "docs/reference/permission-modes.md",
       "chinese_source": "docs/reference/permission-modes.zh-CN.md",
-      "english_sha256": "2677b571670eeba47bda167bd1ce6f9f6f84dcda52a5c55909239d2930e77cf0",
-      "chinese_sha256": "9c112f84270ac5d48b8384eed3b4edd0bc4e4a0bdc682ac80e9d263177f95a05"
+      "english_sha256": "9c40d411b5073488b5b0ed831059bec8019a9a0a8fb967486eefb5aeef3957ef",
+      "chinese_sha256": "a55e54c064c2340ec9e90087c5fba4c46079f0246906f3d1c0b0950475ee3ba7"
     },
     {
       "english_source": "docs/reference/protocol.md",

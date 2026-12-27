@@ -115,6 +115,9 @@ and interaction generation. The choices are:
   current selected Thread;
 - **No** (`deny`): reject the call.
 
+Shell commands, deletions and MCP calls default to **Deny**. Select **Allow once**
+explicitly to authorize one call.
+
 For `network.read`, the safe first/default choice is **Deny** (`deny`), followed
 by **Allow once** (`allow_once`) and **Allow for this Thread**
 (`allow_thread_network`). The Thread choice covers later Web Search and Fetch

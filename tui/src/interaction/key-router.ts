@@ -1,5 +1,6 @@
 import { mapComposerKey } from "../composer/keymap.js";
 import type { ComposerAction } from "../composer/model.js";
+import { approvalPages } from "./approval-review.js";
 import type { TerminalUiState } from "./model.js";
 
 export interface TerminalKey {
@@ -24,6 +25,7 @@ export type TerminalIntent =
   | { readonly type: "selection.move"; readonly delta: -1 | 1 }
   | { readonly type: "selection.set"; readonly selected: number }
   | { readonly type: "selection.confirm" }
+  | { readonly type: "approval.review"; readonly page: number }
   | { readonly type: "approval.deny" }
   | { readonly type: "trust.deny" }
   | { readonly type: "state_reset.deny" }
@@ -105,6 +107,22 @@ export function routeTerminalKey(
       if (!mode.submitting) {
         intent = routeSelectionKey(key, false);
         if (key.escape) intent = { type: "approval.deny" };
+        else if (key.leftArrow || key.rightArrow || key.home || key.end) {
+          const last =
+            approvalPages(mode.interaction, state.composer.viewport.width)
+              .length - 1;
+          const current = Math.min(mode.reviewPage ?? 0, last);
+          const page = key.home
+            ? 0
+            : key.end
+              ? last
+              : current + (key.leftArrow ? -1 : 1);
+          if (last > 0)
+            intent = {
+              type: "approval.review",
+              page: Math.max(0, Math.min(page, last)),
+            };
+        }
       }
       break;
     case "picker":

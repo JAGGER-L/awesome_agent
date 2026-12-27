@@ -95,6 +95,8 @@ handler safety checks ------------> EFFECT or DENY
   `workspace.write` 显示；授权当前所选 Thread 后续的创建/修改；
 - **No**（`deny`）：拒绝调用。
 
+Shell 命令、删除和 MCP 调用默认选中 **Deny**。要授权本次调用，请明确选择 **Allow once**。
+
 对 `network.read`，安全的第一项/默认项是 **Deny**（`deny`），随后是 **Allow once**
 （`allow_once`）与 **Allow for this Thread**（`allow_thread_network`）。Thread 选项只覆盖
 后续 Web Search 与 Fetch 调用，不会授予其他网络 capability。

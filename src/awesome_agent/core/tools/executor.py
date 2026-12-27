@@ -156,6 +156,7 @@ class ToolExecutor:
                     "display_target": description_result.display_target,
                     "approval_operation": description_result.approval_operation,
                     "approval_target": description_result.approval_target,
+                    "approval_prompt": description_result.approval_prompt,
                 },
                 strict=True,
             )
@@ -679,7 +680,9 @@ class ToolExecutor:
     ) -> ToolApprovalRequest:
         operation = description.approval_operation
         target = description.approval_target
-        full_prompt = f"Do you want to {operation} {target}?"
+        full_prompt = (
+            description.approval_prompt or f"Do you want to {operation} {target}?"
+        )
         prompt = (
             full_prompt if len(full_prompt) <= 2_000 else f"{full_prompt[:1_999]}\u2026"
         )

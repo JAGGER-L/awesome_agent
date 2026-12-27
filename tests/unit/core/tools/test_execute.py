@@ -1078,6 +1078,53 @@ async def test_execute_rechecks_command_policy_immediately_before_runner(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("size", [1_999, 2_000, 2_001, 8_000, 8_001])
+async def test_execute_reviews_and_runs_exact_command_with_bounded_result(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    size: int,
+) -> None:
+    command = "echo " + "x" * (size - 6) + "Z"
+    runner = RecordingProcessRunner()
+    executor, context, journal, workspace, sink = await execute_fixture(
+        tmp_path, application_database, runner
+    )
+    directory = workspace / "sub dir"
+    directory.mkdir()
+    reviews: list[ToolApprovalRequest] = []
+
+    async def approve(request: ToolApprovalRequest) -> ToolApprovalDecision:
+        reviews.append(request)
+        return ToolApprovalDecision.ALLOW_ONCE
+
+    result = await executor.execute(
+        ToolRequest(
+            call_id="call_reviewed",
+            tool_name="execute",
+            arguments={"command": command, "cwd": "sub dir", "timeout_seconds": 12.5},
+        ),
+        context=replace(context, approval_resolver=approve),
+    )
+    _assert_one_terminal_event(sink)
+    _assert_one_activity(context)
+    recorded = (await journal.seal(context.change_set_id or "")).execute
+    if size > 8_000:
+        assert result.status is ToolStatus.ERROR
+        assert not reviews and not runner.calls and not recorded
+        return
+    assert result.status is ToolStatus.SUCCESS
+    assert len(runner.calls) == len(reviews) == len(recorded) == 1
+    argv, cwd, env = runner.calls[0]
+    assert cwd == directory.resolve()
+    assert env.get("AWESOME_EXEC_COMMAND", argv[-1]) == reviews[0].target == command
+    assert '"sub dir"' in reviews[0].prompt and "12.5" in reviews[0].prompt
+    assert result.presentation is not None
+    expected = command if size <= 2_000 else command[:1_999] + "…"
+    assert result.presentation.target == expected
+    assert result.metadata["exit_code"] == 0
+
+
+@pytest.mark.asyncio
 async def test_execute_approval_preserves_8k_target_with_bounded_prompt_and_audit(
     tmp_path: Path,
     application_database: ApplicationSQLite,
@@ -1108,9 +1155,9 @@ async def test_execute_approval_preserves_8k_target_with_bounded_prompt_and_audi
     assert result.status is ToolStatus.ERROR
     assert len(approvals) == 1
     assert approvals[0].target == command
-    assert len(approvals[0].prompt) == 2_000
-    assert approvals[0].prompt.endswith("\u2026")
-    assert sink.events[0].payload.target == command[:2_000]  # type: ignore[union-attr]
+    assert len(approvals[0].prompt) <= 2_000
+    assert '"."' in approvals[0].prompt
+    assert sink.events[0].payload.target == command[:1_999] + "…"  # type: ignore[union-attr]
     writer = cast(AsyncMock, context.activity_writer)
     activity = writer.finalize.await_args.args[0]
     assert activity.input_summary == "arguments: command"

@@ -111,6 +111,13 @@ def tool_approval_choices(capability: str) -> tuple[InteractionChoice, ...]:
                 description="Allow Web search and fetch requests for this Thread.",
             ),
         )
+    if capability in {"workspace.delete", "shell.execute", "mcp.invoke"}:
+        return (
+            InteractionChoice(decision=InteractionDecision.DENY, label="Deny"),
+            InteractionChoice(
+                decision=InteractionDecision.ALLOW_ONCE, label="Allow once"
+            ),
+        )
     choices = [InteractionChoice(decision=InteractionDecision.ALLOW_ONCE, label="Yes")]
     if capability == "workspace.write":
         choices.append(

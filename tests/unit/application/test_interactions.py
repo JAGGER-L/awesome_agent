@@ -52,13 +52,15 @@ async def test_create_file_interaction_is_structured_and_resolves_once() -> None
     assert coordinator.pending is None
 
 
-@pytest.mark.parametrize("capability", ["workspace.delete", "shell.execute"])
+@pytest.mark.parametrize(
+    "capability", ["workspace.delete", "shell.execute", "mcp.invoke"]
+)
 def test_delete_and_shell_approval_never_offer_thread_write_grant(
     capability: str,
 ) -> None:
     assert [choice.decision for choice in tool_approval_choices(capability)] == [
-        InteractionDecision.ALLOW_ONCE,
         InteractionDecision.DENY,
+        InteractionDecision.ALLOW_ONCE,
     ]
 
 
