@@ -54,6 +54,7 @@ from awesome_agent.core.tools.permissions import (
 from awesome_agent.core.tools.registry import (
     MAX_REGISTERED_TOOL_CATALOG_BYTES,
     MAX_REGISTERED_TOOLS,
+    ApprovalTargetResolver,
     DuplicateToolName,
     RegisteredTool,
     ToolAdmitter,
@@ -1741,6 +1742,12 @@ def test_registry_rejects_async_invocation_callbacks_atomically() -> None:
             EmptyArguments,
             handler,
             timeout_resolver=cast(ToolTimeoutResolver, async_timeout),
+        ),
+        RegisteredTool(
+            spec,
+            EmptyArguments,
+            handler,
+            approval_target_resolver=cast(ApprovalTargetResolver, lambda _: "target"),
         ),
     )
 

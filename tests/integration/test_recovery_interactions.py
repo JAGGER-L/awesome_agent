@@ -52,6 +52,7 @@ from awesome_agent.core.tools import (
 )
 from awesome_agent.core.tools.permissions import ToolApprovalDecision
 from awesome_agent.core.workspace import WorkspaceTrustService, resolve_workspace
+from awesome_agent.memory import LocalMemoryService, MemoryScope
 from awesome_agent.modeling import (
     AssistantMessage,
     SystemMessage,
@@ -491,6 +492,7 @@ async def _seed_recovery_application(
     tmp_path: Path,
     *,
     tool_names: tuple[str | None, ...],
+    arguments_json: str = "{}",
 ) -> tuple[Path, Path, list[Turn], dict[str, AgentState]]:
     home = tmp_path / "home"
     workspace = tmp_path / "workspace"
@@ -518,12 +520,145 @@ async def _seed_recovery_application(
         turn, state = await _store_checkpoint(
             backend,
             name=f"recovery_{index}",
+            arguments_json=arguments_json,
             tool_name=tool_name,
         )
         turns.append(turn)
         states[turn.id] = state
     assert (await first.shutdown()).ok is True
     return home, workspace, turns, states
+
+
+class ApprovalQueueSink(CollectingEventSink):
+    def __init__(self) -> None:
+        super().__init__()
+        self.approvals: asyncio.Queue[str] = asyncio.Queue()
+
+    async def emit(self, event: Any) -> None:
+        await super().emit(event)
+        if (
+            isinstance(event.payload, InteractionRequiredPayload)
+            and event.payload.interaction_kind == "tool_approval"
+        ):
+            self.approvals.put_nowait(event.payload.interaction_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["approved", "applied", "cancel"])
+async def test_memory_recovery_requires_new_approval_or_rejects_a_stale_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
+    paths = AwesomePaths.from_home(tmp_path / "home")
+    UserConfigWriter(paths.config_file).update(
+        lambda current: current.model_copy(
+            update={
+                "memory": current.memory.model_copy(update={"local_file_memory": True})
+            }
+        )
+    )
+    content = "Prefer short feedback."
+    payload = json.dumps(
+        {
+            "scope": "user",
+            "content": content,
+            "expected_hash": hashlib.sha256(b"").hexdigest(),
+        }
+    )
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("memory_add",), arguments_json=payload
+    )
+    service = LocalMemoryService(
+        paths=paths, workspace_key=resolve_workspace(workspace).key, enabled=True
+    )
+    if phase == "applied":
+        # The file made it to disk before the corresponding tool response.
+        service.add(
+            MemoryScope.USER,
+            content,
+            expected_hash=service.snapshot(MemoryScope.USER).content_hash,
+        )
+    results: list[ToolResult] = []
+
+    class ReviewGraph(CompletingRecoveryGraph):
+        async def ainvoke(
+            self, state: AgentState | None, config: dict[str, Any], *, context: object
+        ) -> AgentState:
+            step = await execute_one_tool(
+                self._states[turn.id],
+                Runtime(context=cast(AgentRuntimeContext, context)),
+            )
+            results.append(ToolResult.model_validate(step["tool_results"][-1]))
+            return await super().ainvoke(state, config, context=context)
+
+    graph = ReviewGraph(states)
+    sink = ApprovalQueueSink()
+    application, backend, _ = await _restart_with_graph(
+        home, workspace, graph, sink, monkeypatch
+    )
+    try:
+        [recovery] = _recovery_events(sink)
+        assert recovery.payload.choices[0].decision == "abort"
+        assert (
+            await application.respond_interaction(
+                recovery.payload.interaction_id, "retry"
+            )
+        ).ok
+        assert backend._runtime is not None
+        operation = next(
+            event.operation_id
+            for event in sink.events
+            if event.event_type is EventType.OPERATION_STARTED
+        )
+        assert operation
+        if phase != "applied":
+            approval = await asyncio.wait_for(sink.approvals.get(), 5)
+            notice = next(
+                event.payload
+                for event in sink.events
+                if isinstance(event.payload, InteractionRequiredPayload)
+                and event.payload.interaction_id == approval
+            )
+            assert approval != recovery.payload.interaction_id
+            assert (
+                notice.capability == "memory.write"
+                and notice.choices[0].decision == "deny"
+            )
+            assert content in notice.target
+            assert not service.list(MemoryScope.USER)
+            if phase == "cancel":
+                assert (await application.cancel_operation(operation)).ok
+            else:
+                assert (
+                    await application.respond_interaction(approval, "allow_once")
+                ).ok
+        waiting = backend._runtime.turns.wait(operation)
+        if phase == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(waiting, 5)
+        else:
+            await asyncio.wait_for(waiting, 5)
+        assert sink.approvals.empty()
+        view = await backend._conversation.read_thread(turn.thread_id)
+        assert content not in repr(view.tool_activities)
+        if phase == "cancel":
+            late = await application.respond_interaction(approval, "allow_once")
+            assert late.ok and late.value is not None
+            assert not late.value.accepted and late.value.status == "not_found"
+            assert view.turns[0].status is TurnStatus.CANCELLED
+            assert not service.list(MemoryScope.USER)
+        else:
+            [result] = results
+            if phase == "applied":
+                assert (
+                    result.error and result.error.code is ToolErrorCode.MEMORY_CONFLICT
+                )
+            else:
+                assert result.status is ToolStatus.SUCCESS
+            assert [e.content for e in service.list(MemoryScope.USER)] == [content]
+    finally:
+        await application.shutdown()
 
 
 @pytest.mark.asyncio
@@ -682,21 +817,8 @@ async def test_web_reservation_survives_lagging_checkpoint_and_two_restarts(
     initial_sends = prime + int(phase in {"sent", "returned"})
     reserved = prime + int(phase in {"reserved", "sent", "returned"})
 
-    class RecoverySink(CollectingEventSink):
-        def __init__(self) -> None:
-            super().__init__()
-            self.approvals: asyncio.Queue[str] = asyncio.Queue()
-
-        async def emit(self, event: Any) -> None:
-            await super().emit(event)
-            if (
-                isinstance(event.payload, InteractionRequiredPayload)
-                and event.payload.interaction_kind == "tool_approval"
-            ):
-                self.approvals.put_nowait(event.payload.interaction_id)
-
     for index in range(2):
-        sink = RecoverySink()
+        sink = ApprovalQueueSink()
         application, backend, dispatcher = await _restart_with_graph(
             home,
             workspace,

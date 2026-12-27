@@ -47,8 +47,9 @@ Run `/permissions` to inspect or choose the active mode. The three modes are:
 - **Full access**: allow known built-in local writes, deletes, and shell
   execution after an explicit warning confirmation.
 
-MCP and unknown extension capabilities ask once per call in every mode. Built-in
-Memory operations follow their own explicit enablement and mutation policy.
+MCP, unknown extension capabilities and Agent changes to local Memory ask
+once per call in every mode. Check the Memory scope and before/after fields.
+The default is Deny. Direct `/memory` commands need no extra approval.
 The canonical capability matrix is maintained in
 [Permission modes](../reference/permission-modes.md).
 
@@ -141,7 +142,7 @@ authority, not a permanent repository rule, and it still cannot bypass:
 - sensitive-path, Workspace-escape, link, reparse, hard-link, and identity
   checks for built-in file tools;
 - recognized command hard denials;
-- MCP and unknown-extension approval;
+- Agent memory changes, MCP and unknown-extension approval;
 - tool argument validation and resource limits.
 
 ## Direct `!` Commands

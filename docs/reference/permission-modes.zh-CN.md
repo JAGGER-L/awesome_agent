@@ -31,7 +31,7 @@ picker；`/permissions <value>` 直接请求一种模式。
 负载。它刻意将删除与 shell 分开：覆盖已知文件可以通过 Change Journal 恢复，而递归删除或
 任意进程具有更广的故障面。
 
-**Full access** 免除内置本地 capability 的逐次调用 prompt。它适合受信任仓库和有人监督的
+**Full access** 免除工作区文件和 Shell 工具的逐次调用 prompt。它适合受信任仓库和有人监督的
 长任务，但并不等于“允许一切”。第一次 `network.read` 仍会询问；MCP 和未来未知扩展
 capability 仍然逐次询问，因为 Core 无法推断它们的外部权限或幂等性。
 
@@ -95,7 +95,7 @@ handler safety checks ------------> EFFECT or DENY
   `workspace.write` 显示；授权当前所选 Thread 后续的创建/修改；
 - **No**（`deny`）：拒绝调用。
 
-Shell 命令、删除和 MCP 调用默认选中 **Deny**。要授权本次调用，请明确选择 **Allow once**。
+Shell 命令、删除、Agent 记忆变更和 MCP 调用默认选中 **Deny**。要授权本次调用，请明确选择 **Allow once**。
 
 MCP 审批列出服务器和工具，最多展示 6 个由 schema 声明、格式简单的字段名，
 另列出隐藏数量。批准后服务器收到全部参数值。外部用途与副作用可能未知。
@@ -105,7 +105,7 @@ MCP 审批列出服务器和工具，最多展示 6 个由 schema 声明、格�
 （`allow_once`）与 **Allow for this Thread**（`allow_thread_network`）。Thread 选项只覆盖
 后续 Web Search 与 Fetch 调用，不会授予其他网络 capability。
 
-“all edits”标签不包括 delete、shell、MCP 或未知 capability。Core 会把任何尝试将该决定
+“all edits”标签不包括 delete、shell、记忆变更、MCP 或未知 capability。Core 会把任何尝试将该决定
 用于非 write capability 的行为作为不变量违规而拒绝。
 
 Temporary capability grant 是内存中的会话状态。每次模式变化——包括通过一次新转换，从一种
@@ -184,10 +184,10 @@ MCP 工具使用内置 `workspace.read`/`workspace.write`/`workspace.delete`/`sh
 执行的无副作用证明。Dispatch 后发生传输中断时，Awesome 会返回 `uncertain_outcome`，
 使 catalog 失效，并且不重放调用。
 
-本地 Memory capability 是另一个有意的例外。`memory.read` 和 `memory.write` 在 Workspace
-矩阵之外被允许，并且不会 prompt。修改型工具 description 对模型施加“当前用户明确请求”规则；
-运行时本身不做语义意图分类，而是强制检查活动 Agent Turn、匹配的 Workspace、内容、作用域、
-脱敏和 compare-and-swap。见 [Memory](../extensions/memory.zh-CN.md)。
+本地记忆启用后，`memory.read` 免审批。`memory.write` 在所有模式下都需要单次授权，包括
+Full access。Core 检查活动 Agent Turn、工作区、范围和提议内容，批准后在锁内复检文件哈希。
+持久偏好可能影响后续 Thread，请先核对范围和变更内容。用户直接输入 `/memory` 命令无需重复确认。
+见 [Memory](../extensions/memory.zh-CN.md)。
 
 ## 并发与生命周期
 

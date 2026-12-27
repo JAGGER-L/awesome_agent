@@ -25,7 +25,11 @@ export function approvalPages(
     return [prompt];
   const shell = interaction.capability === "shell.execute";
   const fields = [prompt];
-  if (shell || !interaction.prompt.includes(interaction.target)) {
+  if (interaction.capability === "memory.write") {
+    // The local before/after target is already JSON. Keep controls visible
+    // without wrapping the whole object in a second layer of quotes.
+    fields.push(visibleControls(interaction.target));
+  } else if (shell || !interaction.prompt.includes(interaction.target)) {
     fields.push(visibleControls(JSON.stringify(interaction.target)));
   }
   const columns = Math.max(2, width - 6);

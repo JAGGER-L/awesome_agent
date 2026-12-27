@@ -3,6 +3,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,12 +19,16 @@ from awesome_agent.core.resource_lock import (
     exclusive_resource_lock,
 )
 from awesome_agent.core.tools import (
+    PermissionMode,
     ToolActivityDraft,
     ToolActivityWriter,
+    ToolApprovalDecision,
+    ToolApprovalRequest,
     ToolErrorCode,
     ToolExecutionContext,
     ToolExecutionOrigin,
     ToolOutput,
+    ToolReplaySafety,
     ToolRequest,
     ToolSpec,
     ToolStatus,
@@ -197,6 +202,193 @@ def test_memory_tool_refresh_fills_exact_128_tool_budget(tmp_path: Path) -> None
     assert {spec.name for spec in registry.specifications()} >= MEMORY_TOOLS
 
 
+async def _allow_once(request: ToolApprovalRequest) -> ToolApprovalDecision:
+    assert request.capability == "memory.write"
+    return ToolApprovalDecision.ALLOW_ONCE
+
+
+@pytest.mark.parametrize("scope", list(MemoryScope))
+@pytest.mark.parametrize("action", ["add", "replace", "remove"])
+@pytest.mark.asyncio
+async def test_each_agent_mutation_requires_its_own_private_approval(
+    tmp_path: Path,
+    scope: MemoryScope,
+    action: str,
+) -> None:
+    context, sink, writer = _context(tmp_path)
+    service = _service(tmp_path, context.workspace.key, enabled=True)
+    registry = ToolRegistry()
+    refresh_local_memory_tools(registry, service)
+    executor = ToolExecutor(registry)
+    name = f"memory_{action}"
+    original = "Previous editing preference."
+    proposed = "Prefer lightweight editors."
+    assert registry.replay_safety("memory_list") is ToolReplaySafety.REPLAYABLE
+    assert registry.replay_safety(name) is ToolReplaySafety.NON_REPLAYABLE
+    if action != "add":
+        service.add(scope, original, expected_hash=service.snapshot(scope).content_hash)
+    doc = service.snapshot(scope)
+    args = {"scope": scope.value, "expected_hash": doc.content_hash}
+    if action != "add":
+        args["entry_id"] = doc.entries[0].id
+    if action != "remove":
+        args["content"] = proposed
+    request = ToolRequest(call_id="attempt", tool_name=name, arguments={**args})
+    seen: list[ToolApprovalRequest] = []
+
+    async def deny_once(prompt: ToolApprovalRequest) -> ToolApprovalDecision:
+        seen.append(prompt)
+        return ToolApprovalDecision.DENY
+
+    context.permission_session.set_mode(PermissionMode.FULL_ACCESS)
+    context.permission_session.grant_thread_writes()
+    context.permission_session.granted_capabilities.add("memory.write")
+    refused = await executor.execute(
+        request, context=replace(context, approval_resolver=deny_once)
+    )
+    assert refused.error and refused.error.code is ToolErrorCode.PERMISSION_DENIED
+    assert service.snapshot(scope) == doc
+    assert len(seen) == 1
+    preview = seen[0]
+    assert preview.capability == "memory.write" and preview.operation == action
+    assert scope.value in preview.prompt
+    assert (original in preview.target) == (action != "add")
+    assert (proposed in preview.target) == (action != "remove")
+    if action != "add":
+        assert doc.entries[0].id in preview.target
+    if scope is MemoryScope.USER:
+        assert "all workspaces" in preview.prompt
+    assert doc.content_hash not in preview.target
+    assert not any(
+        value in repr((sink.events, writer.items, refused))
+        for value in (proposed, original)
+    )
+
+    allowed_context, events, audit = _context(tmp_path)
+    allowed = await executor.execute(
+        request, context=replace(allowed_context, approval_resolver=_allow_once)
+    )
+    assert allowed.status is ToolStatus.SUCCESS
+    assert not any(
+        value in repr((events.events, audit.items, allowed))
+        for value in (proposed, original)
+    )
+    assert [entry.content for entry in service.list(scope)] == (
+        [] if action == "remove" else [proposed]
+    )
+    # An interrupted response cannot repeat a committed mutation.
+    again, _, _ = _context(tmp_path)
+    replay = await executor.execute(
+        request, context=replace(again, approval_resolver=_allow_once)
+    )
+    assert replay.error and replay.error.code is ToolErrorCode.MEMORY_CONFLICT
+    assert [entry.content for entry in service.list(scope)] == (
+        [] if action == "remove" else [proposed]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "reason", ["no_resolver", "rejected", "cancel", "edit", "disabled"]
+)
+async def test_memory_review_cannot_commit_without_current_authority(
+    tmp_path: Path, reason: str
+) -> None:
+    context, sink, writer = _context(tmp_path)
+    service = _service(tmp_path, context.workspace.key, enabled=True)
+    registry = ToolRegistry()
+    refresh_local_memory_tools(registry, service)
+    scope = MemoryScope.USER
+    doc = service.snapshot(scope)
+    content = (
+        "Never collect credentials.json"
+        if reason == "rejected"
+        else "Use a narrow layout."
+    )
+    request = ToolRequest(
+        call_id="review",
+        tool_name="memory_add",
+        arguments={
+            "scope": scope.value,
+            "content": content,
+            "expected_hash": doc.content_hash,
+        },
+    )
+    seen = []
+
+    async def approve(prompt: ToolApprovalRequest) -> ToolApprovalDecision:
+        seen.append(prompt)
+        if reason == "cancel":
+            raise asyncio.CancelledError
+        if reason == "edit":
+            service.add(scope, "Concurrent choice.", expected_hash=doc.content_hash)
+        if reason == "disabled":
+            service.set_enabled(False)
+        return ToolApprovalDecision.ALLOW_ONCE
+
+    if reason != "no_resolver":
+        context = replace(context, approval_resolver=approve)
+    execution = ToolExecutor(registry).execute(request, context=context)
+    if reason == "cancel":
+        with pytest.raises(asyncio.CancelledError):
+            await execution
+    else:
+        result = await execution
+        assert (
+            result.error
+            and result.error.code
+            == {
+                "no_resolver": ToolErrorCode.PERMISSION_DENIED,
+                "edit": ToolErrorCode.MEMORY_CONFLICT,
+                "disabled": ToolErrorCode.MEMORY_DISABLED,
+                "rejected": ToolErrorCode.MEMORY_REJECTED,
+            }[reason]
+        )
+    assert len(seen) == (0 if reason in {"no_resolver", "rejected"} else 1)
+    assert [entry.content for entry in service.list(scope)] == (
+        ["Concurrent choice."] if reason == "edit" else []
+    )
+    assert content not in repr((writer.items, sink.events))
+
+
+@pytest.mark.asyncio
+async def test_review_hides_untrusted_existing_content(tmp_path: Path) -> None:
+    context, _, _ = _context(tmp_path)
+    service = _service(tmp_path, context.workspace.key, enabled=True)
+    registry = ToolRegistry()
+    refresh_local_memory_tools(registry, service)
+    doc = service.snapshot(MemoryScope.USER)
+    service.add(MemoryScope.USER, "Example.", expected_hash=doc.content_hash)
+    doc.path.write_bytes(
+        doc.path.read_bytes().replace(b"Example.", b"Local credentials.json location.")
+    )
+    edited = service.snapshot(MemoryScope.USER)
+    [entry] = edited.entries
+    seen = []
+
+    async def decline(request: ToolApprovalRequest) -> ToolApprovalDecision:
+        seen.append(request)
+        return ToolApprovalDecision.DENY
+
+    result = await ToolExecutor(registry).execute(
+        ToolRequest(
+            call_id="remove",
+            tool_name="memory_remove",
+            arguments={
+                "scope": "user",
+                "entry_id": entry.id,
+                "expected_hash": edited.content_hash,
+            },
+        ),
+        context=replace(context, approval_resolver=decline),
+    )
+    assert result.error and result.error.code is ToolErrorCode.PERMISSION_DENIED
+    [preview] = seen
+    assert "credentials.json" not in repr(preview)
+    assert "hidden by memory policy" in preview.target
+    assert service.snapshot(MemoryScope.USER) == edited
+
+
 @pytest.mark.asyncio
 async def test_visible_add_and_list_flow_through_executor(tmp_path: Path) -> None:
     context, sink, writer = _context(tmp_path)
@@ -216,7 +408,7 @@ async def test_visible_add_and_list_flow_through_executor(tmp_path: Path) -> Non
                 "expected_hash": observed.content_hash,
             },
         ),
-        context=context,
+        context=replace(context, approval_resolver=_allow_once),
     )
     assert added.status is ToolStatus.SUCCESS
     payload = json.loads(added.content)
@@ -274,10 +466,10 @@ async def test_memory_tool_normalizes_resource_lock_failures(
             arguments={
                 "scope": "user",
                 "content": "Remember safely.",
-                "expected_hash": "0" * 64,
+                "expected_hash": service.snapshot(MemoryScope.USER).content_hash,
             },
         ),
-        context=context,
+        context=replace(context, approval_resolver=_allow_once),
     )
 
     assert result.status is ToolStatus.ERROR
@@ -398,7 +590,7 @@ async def test_cancelled_memory_mutation_keeps_foreground_until_worker_finishes(
                     "expected_hash": observed.content_hash,
                 },
             ),
-            context=context,
+            context=replace(context, approval_resolver=_allow_once),
         )
     )
     assert await asyncio.to_thread(entered.wait, 1.0)
@@ -510,7 +702,7 @@ async def test_missing_and_stale_hashes_are_normalized(tmp_path: Path) -> None:
                 "expected_hash": "0" * 64,
             },
         ),
-        context=stale_context,
+        context=replace(stale_context, approval_resolver=_allow_once),
     )
     assert stale.error is not None
     assert stale.error.code is ToolErrorCode.MEMORY_CONFLICT

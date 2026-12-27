@@ -194,6 +194,20 @@ describe("runHeadless", () => {
     expect(values.methods.at(-1)).toBe("operation.cancel");
   });
 
+  it("never auto-approves or prints private memory changes in headless mode", async () => {
+    const values = fixture({ terminal: "memory" });
+    await expect(
+      runHeadless(
+        values.surface,
+        runIntent({ allowNetwork: true, format: "json" }),
+        values.io,
+      ),
+    ).resolves.toBe(3);
+    expect(values.interactions).toEqual([]);
+    expect(values.cancellations).toEqual(["operation_1"]);
+    expect(values.stdout).toEqual([]);
+    expect(values.stderr.join("")).not.toContain("private preference");
+  });
   it("uses --allow-network only for an exact network.read approval", async () => {
     const values = fixture({ terminal: "network" });
 
@@ -389,6 +403,7 @@ type TerminalMode =
   | "network"
   | "network_twice"
   | "network_mismatch"
+  | "memory"
   | "pending";
 type SubmissionMode = "immediate" | "pending";
 type CancelMode = "accepted" | "rejected" | "wrong_id" | "pending";
@@ -593,7 +608,22 @@ function fixture({
       case "turn.submit":
         resolveTurnSubmitted();
         if (submission === "pending") await submissionReleased;
-        if (terminal === "interaction") {
+        if (terminal === "memory") {
+          setState({
+            active_operation: { id: "operation_1", status: "active" },
+            pending_interaction: {
+              ...networkInteraction("interaction_memory"),
+              prompt: "Local memory?",
+              target: "private preference",
+              operation: "add",
+              capability: "memory.write",
+              choices: [
+                { decision: "deny", label: "Deny" },
+                { decision: "allow_once", label: "Allow once" },
+              ],
+            },
+          });
+        } else if (terminal === "interaction") {
           setState({
             pending_interaction: {
               interaction_id: "interaction_tool",

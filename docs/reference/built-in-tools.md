@@ -418,14 +418,12 @@ in [Skills](../extensions/skills.md).
 
 ## Local Memory tools
 
-These appear only when `memory.local_file_memory` is true. Their custom
-`memory.read`/`memory.write` capabilities defer to the Memory policy; they do
-not use the three workspace permission rows and do not prompt. Mutating tool
-descriptions tell the model to call them only for an explicit current-user
-request, but runtime does not semantically classify the conversation to prove
-that request. Runtime enforcement instead requires the matching trusted
-workspace, Agent origin, an active Turn, valid content, and the last observed
-compare-and-swap hash.
+These appear only when `memory.local_file_memory` is true. `memory.read`
+requires no prompt. Every `memory.write` needs a fresh one-time approval,
+including in Full access. The descriptions require an explicit current-user
+request. Runtime checks the matching trusted workspace, Agent origin, active
+Turn, content policy and last observed hash. The proposal shows the scope and
+screened change. It cannot be approved for the whole Thread or auto-replayed.
 
 | Tool | Arguments |
 | --- | --- |

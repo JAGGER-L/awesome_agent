@@ -29,7 +29,7 @@ Awesome 会先请求信任，之后才启用 Workspace 配置、根指令、Skil
 - **Accept edits**：还允许普通内置文件创建和修改；删除和 shell 命令仍会询问。
 - **Full access**：明确确认警告后，允许已知的内置本地写入、删除和 shell 执行。
 
-MCP 和未知扩展能力在所有模式中都逐次询问。内置 Memory 操作遵循自己的显式启用和 mutation 策略。权威能力矩阵见[权限模式](../reference/permission-modes.zh-CN.md)。
+MCP、未知扩展能力和 Agent 对本地记忆的修改在所有模式中都逐次询问。请检查记忆范围和前后差异，默认为 Deny。直接执行 `/memory` 无需额外批准。权威能力矩阵见[权限模式](../reference/permission-modes.zh-CN.md)。
 
 ## 选择模式
 
@@ -97,7 +97,7 @@ Thread network grant 都会被清除。
 
 - 内置文件工具的敏感路径、Workspace 逃逸、link、reparse、hard link 和身份检查；
 - 已识别的命令硬拒绝；
-- MCP 和未知扩展审批；
+- Agent 记忆变更、MCP 和未知扩展审批；
 - 工具参数验证和资源限制。
 
 ## 直接 `!` 命令

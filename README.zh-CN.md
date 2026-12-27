@@ -152,7 +152,7 @@ checkpoint、Tool activity 或 ChangeSet。retry 也不会重放旧工具调用�
 
 只信任你了解的项目，保留修改前先检查 `/diff`。只通过 Awesome 的
 `/model` 或 `/auth` 遮罩输入流程输入凭据。Full access 仅对当前 Thread 有效，
-只提升内置本地能力，且不会绕过硬性安全拒绝；MCP 和未知扩展能力仍会逐次询问。
+只提升内置本地能力，且不会绕过硬性安全拒绝。Agent 修改本地 Memory、MCP 调用及未知扩展能力仍会逐次询问。
 任何权限模式都不提供操作系统沙箱，命令 circuit breaker 只用于拦截可识别的误操作，
 不能识别任意恶意混淆。受控的 Workspace 文件操作会绑定已检查的目录与文件身份，
 且不会沿链接或 reparse point 访问外部目标。递归清单会拒绝嵌套 reparse 目录，

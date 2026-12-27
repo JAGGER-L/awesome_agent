@@ -33,6 +33,8 @@ from awesome_agent.conversation import ConversationService, UsageSummary
 from awesome_agent.core.events import CollectingEventSink, EventEmitter
 from awesome_agent.core.resource_lock import exclusive_resource_lock
 from awesome_agent.core.tools import (
+    ToolApprovalDecision,
+    ToolApprovalRequest,
     ToolExecutionContext,
     ToolExecutionOrigin,
     ToolOutput,
@@ -443,6 +445,12 @@ async def test_offline_command_tool_context_conflict_and_restart_flow(
         _config(),
         client_message_id="client_memory",
     )
+    approvals: list[ToolApprovalRequest] = []
+
+    async def confirm(request: ToolApprovalRequest) -> ToolApprovalDecision:
+        approvals.append(request)
+        return ToolApprovalDecision.ALLOW_ONCE
+
     observed = memory.snapshot(MemoryScope.USER)
     tool_result = await ToolExecutor(registry).execute(
         ToolRequest(
@@ -455,6 +463,7 @@ async def test_offline_command_tool_context_conflict_and_restart_flow(
             },
         ),
         context=ToolExecutionContext(
+            approval_resolver=confirm,
             workspace=workspace,
             thread_id=thread.id,
             operation_id="operation",
@@ -470,6 +479,10 @@ async def test_offline_command_tool_context_conflict_and_restart_flow(
         ),
     )
     assert tool_result.status is ToolStatus.SUCCESS
+    assert len(approvals) == 1 and "Neovim" in approvals[0].target
+    assert "Neovim" not in repr(
+        (await conversation.read_thread(thread.id)).tool_activities
+    )
     assert (await conversation.read_thread(thread.id)).tool_activities[
         -1
     ].tool_name == "memory_add"

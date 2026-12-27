@@ -296,10 +296,21 @@ class ToolExecutor:
                         ToolErrorCode.PERMISSION_DENIED,
                         "This tool operation requires approval.",
                     )
+                approval_target = description.approval_target
+                if registered.approval_target_resolver is not None:
+                    approval_target = await registered.approval_target_resolver(
+                        arguments
+                    )
+                    if (
+                        not isinstance(approval_target, str)
+                        or not 1 <= len(approval_target) <= 8_000
+                    ):
+                        raise ToolInvariantError("Tool approval target is invalid.")
                 approval_result: object = await resolver(
                     self._approval_request(
                         registered.spec.capability,
                         description,
+                        approval_target,
                     )
                 )
                 if not isinstance(approval_result, ToolApprovalDecision):
@@ -703,9 +714,9 @@ class ToolExecutor:
     def _approval_request(
         capability: str,
         description: ToolInvocationDescription,
+        target: str,
     ) -> ToolApprovalRequest:
         operation = description.approval_operation
-        target = description.approval_target
         full_prompt = (
             description.approval_prompt or f"Do you want to {operation} {target}?"
         )

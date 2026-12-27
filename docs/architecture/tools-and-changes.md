@@ -120,6 +120,12 @@ summaries keep names declared by the local input model. For dynamic or unknown
 keys they retain only a field count. Values and the local approval preview
 stay out of this summary.
 
+After an Ask decision, a registration may resolve an ephemeral approval target
+asynchronously. Memory reads the current entry without holding a lock across
+the interaction. Its handler rechecks enablement, authority, applicable content
+policy and the expected hash before mutation. The three workspace modes never
+grant `memory.write`. Reads use `memory.read` without a prompt.
+
 ## Replay safety
 
 Replay safety is registration metadata, not a property inferred by recovery.
@@ -127,7 +133,7 @@ Only a built-in whose managed local semantics prove that a repeated call is
 safe may be marked replayable. Reads meet that requirement. File mutation tools
 do not: after a crash, repeating an edit, overwrite, or deletion could consume
 new filesystem state even though the Change Journal recorded the first effect.
-They are therefore non-replayable, as are MCP calls, Web requests, shell
+They are therefore non-replayable, as are Memory mutations, MCP calls, Web requests, shell
 commands, and other external or unclassified effects. A crash after dispatch
 defaults to Abort instead of repeating the operation. Recovery looks up the
 same name in the current Runtime Registry and consumes that registration's

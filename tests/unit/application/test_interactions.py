@@ -70,9 +70,9 @@ async def test_create_file_interaction_is_structured_and_resolves_once() -> None
 
 
 @pytest.mark.parametrize(
-    "capability", ["workspace.delete", "shell.execute", "mcp.invoke"]
+    "capability", ["workspace.delete", "shell.execute", "mcp.invoke", "memory.write"]
 )
-def test_delete_and_shell_approval_never_offer_thread_write_grant(
+def test_high_impact_approval_defaults_to_deny_and_never_offers_thread_grants(
     capability: str,
 ) -> None:
     assert [choice.decision for choice in tool_approval_choices(capability)] == [

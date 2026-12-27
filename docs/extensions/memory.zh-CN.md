@@ -128,10 +128,15 @@ read exact bytes -> SHA-256 content_hash -> validate proposed entry
 
 只有启用本地 Memory 时，本地 Memory 工具才会出现：`memory_list`、`memory_add`、
 `memory_replace` 和 `memory_remove`。面向模型的说明规定，只有当前用户明确请求时，
-Agent 驱动的写入才有效。这是一条面向模型的指令，而不是运行时语义分类器。运行时，修改
-要求匹配的受信任 Workspace、Agent 来源和活动 Turn，随后还要通过内容策略与
-compare-and-swap 检查。它们的 `memory.read` 和 `memory.write` capability 不会通过三种
-Workspace 权限模式弹出询问。
+Agent 驱动的写入才有效。这是一条面向模型的指令，而不是运行时语义分类器。运行时，修改要求匹配的受信任 Workspace、Agent 来源和活动 Turn。读取仍免审批。
+**Agent 每次修改都要选择 Allow once**，即使使用 Full access 或已允许全部文件编辑。
+默认为 Deny。请核对操作、范围（user 影响所有工作区）、已有条目 ID 和经过筛查的修改前后内容。
+未通过筛查的旧内容会隐藏，不合规的新内容不会进入审批。无法判断时请拒绝。
+
+预览只用于本次交互，不写入工具审计摘要。终端回滚历史可能保留画面，模型参数仍可能出现在
+checkpoint 中。批准后仍会检查内容和文件哈希。变更结果不确定时，恢复默认选择 Abort。
+Retry 不继承原授权，过期哈希会阻止重复写入。直接执行 `/memory` 命令无需额外审批。
+非交互运行遇到审批会请求取消，确认取消后退出码为 3。升级无需迁移配置或记忆文件。
 
 ## 进入模型的内容
 

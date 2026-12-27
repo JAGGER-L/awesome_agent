@@ -4,7 +4,7 @@ import inspect
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -14,6 +14,9 @@ from awesome_agent.core.tools.context import ToolExecutionContext, ToolHandler
 from awesome_agent.core.tools.contracts import ToolInvocationDescription, ToolSpec
 from awesome_agent.core.tools.errors import DuplicateToolName as DuplicateToolName
 
+# The target is resolved only for a pending one-time approval. It may need a
+# bounded local read and must never be copied into tool activity.
+type ApprovalTargetResolver = Callable[[BaseModel], Awaitable[str]]
 type ToolTimeoutResolver = Callable[[BaseModel], float]
 type ToolDescriber = Callable[[BaseModel], ToolInvocationDescription]
 type ToolAdmitter = Callable[[BaseModel, ToolExecutionContext], None]
@@ -77,6 +80,7 @@ class RegisteredTool:
     replay_safety: ToolReplaySafety = ToolReplaySafety.NON_REPLAYABLE
     timeout_resolver: ToolTimeoutResolver | None = None
     cancellation_grace_seconds: float | None = None
+    approval_target_resolver: ApprovalTargetResolver | None = None
 
 
 class ToolRegistry:
@@ -94,6 +98,7 @@ class ToolRegistry:
         replay_safety: ToolReplaySafety = ToolReplaySafety.NON_REPLAYABLE,
         timeout_resolver: ToolTimeoutResolver | None = None,
         cancellation_grace_seconds: float | None = None,
+        approval_target_resolver: ApprovalTargetResolver | None = None,
     ) -> None:
         if spec.name in self._items:
             raise DuplicateToolName(spec.name)
@@ -107,6 +112,7 @@ class ToolRegistry:
             replay_safety=replay_safety,
             timeout_resolver=timeout_resolver,
             cancellation_grace_seconds=cancellation_grace_seconds,
+            approval_target_resolver=approval_target_resolver,
         )
         _validate_snapshot(updated)
         self._items = updated
@@ -296,6 +302,10 @@ def _validate_registered_tool(name: str, registered: RegisteredTool) -> None:
         or not callable(registered.admit)
         or _is_async_callable(registered.admit)
         or not isinstance(registered.replay_safety, ToolReplaySafety)
+        or (
+            registered.approval_target_resolver is not None
+            and not _is_async_callable(registered.approval_target_resolver)
+        )
         or (
             registered.timeout_resolver is not None
             and (

@@ -44,6 +44,20 @@ describe("InteractionPrompt", () => {
     expect(frame).not.toContain("allow_once");
   });
 
+  it("displays filtered memory fields exactly once, with controls visible", () => {
+    const target = JSON.stringify({
+      entry: "memory_example",
+      before: "old",
+      after: "new\u202eend",
+    });
+    const pages = approvalPages(
+      { ...interaction, capability: "memory.write", prompt: "Review", target },
+      24,
+    );
+    expect(pages.join("").replaceAll("\n", "")).toBe(
+      `Review${target.replace("\u202e", "\\u202e")}`,
+    );
+  });
   it("includes journal evidence on recovery pages", () => {
     const pages = approvalPages(
       {

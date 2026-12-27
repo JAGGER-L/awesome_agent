@@ -364,11 +364,10 @@ mode 控制模型可见性与硬准入。
 
 ## Local Memory 工具
 
-这些工具仅在 `memory.local_file_memory` 为 true 时出现。其自定义 `memory.read`/
-`memory.write` capability 服从 Memory policy；它们不使用三行 Workspace 权限，也不弹出
-prompt。修改型工具 description 告诉模型，只有当前用户明确请求时才可调用，但 runtime 不会
-对对话进行语义分类以证明该请求。Runtime 强制执行的是匹配的受信任 Workspace、Agent 来源、
-活动 Turn、有效内容和最后观察到的 compare-and-swap hash。
+这些工具仅在 `memory.local_file_memory` 为 true 时出现。`memory.read` 免审批。
+每次 `memory.write` 都需要新的单次批准，包括 Full access。工具说明要求用户明确提出修改。
+运行时检查匹配的受信任 Workspace、Agent 来源、活动 Turn、内容策略与最后观察到的哈希。
+审批会展示范围和已筛查的变更，不能整条 Thread 授权或自动重放。
 
 | 工具 | 参数 |
 | --- | --- |

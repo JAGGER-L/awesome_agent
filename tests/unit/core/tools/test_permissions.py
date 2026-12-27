@@ -156,18 +156,25 @@ def test_unknown_extension_capability_is_never_implicitly_allowed(
     assert decision.action is PolicyAction.ASK
 
 
-@pytest.mark.parametrize("capability", ["memory.read", "memory.write"])
-def test_builtin_memory_defers_to_its_own_explicit_user_policy(
-    capability: str,
-) -> None:
-    decision = PermissionPolicy().evaluate(
-        PolicyRequest(
-            capability=capability,
-            mode=PermissionMode.REQUEST_APPROVAL,
-        )
+@pytest.mark.parametrize("mode", list(PermissionMode))
+def test_memory_reads_are_available_but_writes_always_ask(mode: PermissionMode) -> None:
+    policy = PermissionPolicy()
+    assert (
+        policy.evaluate(PolicyRequest(capability="memory.read", mode=mode)).action
+        is PolicyAction.ALLOW
     )
-
-    assert decision.action is PolicyAction.ALLOW
+    assert (
+        policy.evaluate(
+            PolicyRequest(
+                capability="memory.write",
+                mode=mode,
+                granted_capabilities=frozenset(
+                    {"memory.write", ToolCapability.WORKSPACE_WRITE}
+                ),
+            )
+        ).action
+        is PolicyAction.ASK
+    )
 
 
 @pytest.mark.parametrize("mode", list(PermissionMode))

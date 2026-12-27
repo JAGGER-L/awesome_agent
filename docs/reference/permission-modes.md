@@ -40,7 +40,7 @@ deletion and shell separate: overwriting a known file is reversible through the
 Change Journal, while recursive deletion or an arbitrary process has a broader
 failure surface.
 
-**Full access** removes per-call prompts for built-in local capabilities. It is
+**Full access** removes per-call prompts for workspace file and shell tools. It is
 useful for a trusted repository and a supervised long task, but it is not “allow
 everything.” The first `network.read` call still asks, while MCP and future
 unknown extension capabilities ask once per call because Core cannot infer
@@ -115,7 +115,7 @@ and interaction generation. The choices are:
   current selected Thread;
 - **No** (`deny`): reject the call.
 
-Shell commands, deletions and MCP calls default to **Deny**. Select **Allow once**
+Shell commands, deletions, Agent memory changes and MCP calls default to **Deny**. Select **Allow once**
 explicitly to authorize one call.
 
 The MCP approval names the server and tool. It shows up to six simple,
@@ -128,7 +128,7 @@ by **Allow once** (`allow_once`) and **Allow for this Thread**
 (`allow_thread_network`). The Thread choice covers later Web Search and Fetch
 calls only; it does not grant another network capability.
 
-The “all edits” label does not include delete, shell, MCP, or an unknown
+The “all edits” label does not include delete, shell, memory changes, MCP, or an unknown
 capability. Core rejects any attempt to apply that decision to a non-write
 capability as an invariant violation.
 
@@ -227,12 +227,12 @@ external process and its description is not an enforceable proof of side
 effects. If transport loss occurs after dispatch, Awesome returns
 `uncertain_outcome`, invalidates the catalog, and does not replay the call.
 
-Local Memory capabilities are the other deliberate exception. `memory.read`
-and `memory.write` are allowed outside the workspace matrix and do not prompt.
-Mutating tool descriptions impose the explicit-current-user-request rule on the
-model; runtime itself enforces active Agent Turn, matching workspace, content,
-scope, redaction, and compare-and-swap checks rather than semantic intent
-classification. See [Memory](../extensions/memory.md).
+When enabled, `memory.read` does not prompt. `memory.write` requires
+one-time approval in every mode, including Full access. Core checks the active
+Agent Turn, workspace, scope and screened proposal, and rechecks the file
+hash under lock after approval. A permanent preference can affect future
+Threads. Inspect the scope and change before approving. Direct `/memory`
+commands do not ask twice. See [Memory](../extensions/memory.md).
 
 ## Concurrency and lifecycle
 
