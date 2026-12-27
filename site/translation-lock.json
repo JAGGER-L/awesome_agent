@@ -180,8 +180,8 @@
     {
       "english_source": "docs/reference/built-in-tools.md",
       "chinese_source": "docs/reference/built-in-tools.zh-CN.md",
-      "english_sha256": "2fc1153d761e771f537a094363a8700ceb965a66eab323bed104b0fe8949a3ae",
-      "chinese_sha256": "76191e0df2a4f236bd58a74cdb1cf5ac44ed6d8591d36deab4577b1695bba262"
+      "english_sha256": "0d6b7947a71747b7202153d520af752de5adbe001591198a2949a1232d736cd8",
+      "chinese_sha256": "61976b8c125b298b1a53086f3f77a3ba768ab617f09f992d9e3b8c91cfb9db14"
     },
     {
       "english_source": "docs/reference/cli.md",

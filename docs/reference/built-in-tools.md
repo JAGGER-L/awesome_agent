@@ -222,6 +222,10 @@ Apply an exact textual replacement, preserving file mode.
 
 Zero matches returns `not_found`. Multiple matches with `replace_all: false`
 return `conflict`; the tool does not guess which occurrence the model meant.
+Before building the edited text, Awesome checks the UTF-8 byte cost of the
+distinct original and edited snapshots against the remaining ChangeSet
+capacity. On overflow it returns `execution_failed` without recording a
+mutation or changing the file. Split the edit across smaller Turns.
 
 ### `delete`
 

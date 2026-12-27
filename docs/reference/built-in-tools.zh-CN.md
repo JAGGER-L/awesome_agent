@@ -198,6 +198,9 @@ Journal 捕获，因此 `/diff`、`/undo`、crash reconciliation 和审计看到
 
 零个匹配返回 `not_found`。`replace_all: false` 时多个匹配返回 `conflict`；工具不会猜测模型
 指的是哪一次出现。
+构造替换结果前，Awesome 会按 UTF-8 字节数核对原文与结果快照能否放入 ChangeSet 剩余容量，
+相同快照只计一次。超限返回 `execution_failed`，不会写入变更意图或修改文件。
+请将变更拆小，分多个 Turn 执行。
 
 ### `delete`
 
