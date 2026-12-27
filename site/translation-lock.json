@@ -60,8 +60,8 @@
     {
       "english_source": "docs/architecture/storage-and-recovery.md",
       "chinese_source": "docs/architecture/storage-and-recovery.zh-CN.md",
-      "english_sha256": "0fbfeca33700fb1d08a20fafc51ffdbe8d76c291ef58bbea08554aef62848ff5",
-      "chinese_sha256": "f409819f45f152c83350c0022be80d69a7794cbfa80b9807a6726385ae3aecfc"
+      "english_sha256": "dd206711203edf1a050cbb3c09187472e9b87f2c0243d9f5a80a0afb3331ff9d",
+      "chinese_sha256": "5286b0c45175189a02ec41eb616cc0649917d055247e5a81925ab7d6ae04c526"
     },
     {
       "english_source": "docs/architecture/tools-and-changes.md",
@@ -192,8 +192,8 @@
     {
       "english_source": "docs/reference/commands.md",
       "chinese_source": "docs/reference/commands.zh-CN.md",
-      "english_sha256": "41a6a361248c930ce531bb11882ffbe2ad247d1638426f4be514c0a0ba0c82be",
-      "chinese_sha256": "0b5fc777e7550d62f07147bbbfd32e32367fc05d34048375bfb9365b51409d1b"
+      "english_sha256": "e1fc04695bd9f8411254588791b3cef0c967b9f96f788b9d43cc940b919d988a",
+      "chinese_sha256": "70bea118affbd622482c7779250ca7217d675523bf8d48e73a268a46cc3f122f"
     },
     {
       "english_source": "docs/reference/configuration.md",
@@ -234,8 +234,8 @@
     {
       "english_source": "docs/user-guide/changes.md",
       "chinese_source": "docs/user-guide/changes.zh-CN.md",
-      "english_sha256": "2f77f61bd2bc5c224934a16ae54cabc8447bfccac337138713bd8a0b35b8be90",
-      "chinese_sha256": "f6a80fd59bfb140479cc639399ecc06ce25e24fb6b1f62d01d831ff56edc0f55"
+      "english_sha256": "9556dce2d99d31502c708c5f601f55365c03f7151e77b32c2690422db9ef06aa",
+      "chinese_sha256": "a471eca3a11fa913e6eedd2b2f33ab2d2eeec820fe27bf7b5a239ef39873d911"
     },
     {
       "english_source": "docs/user-guide/commands.md",

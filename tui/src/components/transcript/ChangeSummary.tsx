@@ -9,11 +9,13 @@ import { useTheme } from "../theme.js";
 export function ChangeSummary({
   changes,
   lifecycle,
+  unlinkedId,
   expanded,
   width,
 }: {
   readonly changes: readonly ChangeDelta[];
   readonly lifecycle?: string;
+  readonly unlinkedId?: string;
   readonly expanded: boolean;
   readonly width: number;
 }) {
@@ -37,12 +39,23 @@ export function ChangeSummary({
       expanded={expanded}
       summary={
         <Text color={theme.secondary}>
-          ◇ {formatChangeCount(changes)}{" "}
-          {lifecycle === "undone"
-            ? "undone"
-            : lifecycle === "open"
-              ? "pending"
-              : "changed"}
+          ◇{" "}
+          {changes.length === 0
+            ? "No recorded file changes"
+            : formatChangeCount(changes)}{" "}
+          {changes.length === 0
+            ? null
+            : lifecycle === "undone"
+              ? "undone"
+              : lifecycle === "open"
+                ? "pending"
+                : "changed"}
+          {unlinkedId && (
+            <Text color={theme.warning}>
+              {" "}
+              · No linked tool activity · /diff {visibleControls(unlinkedId)}
+            </Text>
+          )}
         </Text>
       }
     >

@@ -50,6 +50,18 @@ class ChangeCommandService:
                 "invalid_change_lifecycle",
                 "ChangeSet is not in the required lifecycle.",
             )
+        if not content:
+            content = (
+                "No recorded file changes in this selection. "
+                "Shell and external effects may be untracked."
+            )
+            earlier = await self._store.previous_identifier(
+                self._workspace_key, identifier
+            )
+            if earlier:
+                content += (
+                    f" Review the preceding workspace record with /diff {earlier}"
+                )
         return result(DiffCommandPayload(change_set_id=identifier, content=content))
 
     async def undo(self, intent: CommandIntent) -> CommandOutcome:

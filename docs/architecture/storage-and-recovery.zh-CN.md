@@ -340,6 +340,12 @@ checkpoint 无法解码时，该轮以 `checkpoint_corrupt` 失败，保留原�
 打开 Thread 并不隐含 Retry。重放不确定的文件修改、shell、MCP 或 Web 调用可能复制副作用，
 因此选择必须绑定到该 Thread 和 Turn，并显式作出。
 
+恢复提示和历史按工作区、Thread 和 Turn 查找日志，包含写入意图中断后留下的空集合。
+没有关联审计的变更摘要不带 `operation_id`。直接操作仍须匹配工具审计。
+恢复预览限制长度，展示记录的生命周期和部分脱敏路径。同一 Turn 可以有多个集合，
+关联到集合或审计都不能证明待处理调用已经完成。待处理变更与磁盘内容冲突时，
+启动返回 `recovery_required`，保留待处理记录和冲突内容。
+
 ## Change Journal 持久性
 
 Change metadata 与 pending intent 位于 Application SQLite；blob 位于

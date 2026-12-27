@@ -103,6 +103,16 @@ def merge_file_changes(
     return _merge_continuous(changes, broken)
 
 
+def review_path_count(changes: list[FileChange]) -> int:
+    """Count visible paths, including separate segments of discontinuous history."""
+    return len(
+        {
+            item.path
+            for item in _merge_continuous(changes, _discontinuous_paths(changes))
+        }
+    )
+
+
 def _merge_continuous(
     changes: list[FileChange], broken: set[str]
 ) -> tuple[FileChange, ...]:
@@ -211,9 +221,12 @@ class ChangeAnalyzer:
         )
 
     async def summarize(self, change_set_id: str) -> tuple[ChangeDelta, ...]:
-        analysis = await asyncio.to_thread(
-            self._analyze, await self._get(change_set_id), render=False
-        )
+        return await self.summarize_record(await self._get(change_set_id))
+
+    async def summarize_record(self, record: ChangeSet) -> tuple[ChangeDelta, ...]:
+        if record.workspace_key != self._workspace.key:
+            raise ChangeLifecycleError("ChangeSet belongs to another workspace.")
+        analysis = await asyncio.to_thread(self._analyze, record, render=False)
         return analysis.changes
 
     def _analyze(self, change_set: ChangeSet, *, render: bool) -> ChangeAnalysis:

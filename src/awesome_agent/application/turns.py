@@ -52,7 +52,7 @@ from awesome_agent.core.citations import Citation, CitationAllocator
 from awesome_agent.core.events import EventEmitter, WarningPayload
 from awesome_agent.core.tools import ToolErrorCode, ToolResult, ToolStatus
 from awesome_agent.core.tools.registry import ToolReplaySafety
-from awesome_agent.modeling import ModelUsage
+from awesome_agent.modeling import ModelUsage, ToolCall
 from awesome_agent.storage.checkpoints import (
     CheckpointCleanupPending,
     CheckpointCorrupt,
@@ -131,6 +131,7 @@ class RecoveryResult(BaseModel):
     thread_id: str
     turn_id: str
     status: RecoveryStatus
+    uncertain_tool: str | None = None
     error_code: str | None = None
 
 
@@ -787,6 +788,9 @@ class TurnCoordinator:
                             thread_id=thread.id,
                             turn_id=turn.id,
                             status=RecoveryStatus.INTERACTION_REQUIRED,
+                            uncertain_tool=ToolCall.model_validate(
+                                state["pending_tool_calls"][state["next_tool_index"]]
+                            ).name,
                         )
                     )
                     continue

@@ -9,7 +9,11 @@ export function approvalPages(
   width: number,
 ): readonly string[] {
   const prompt = visibleControls(interaction.prompt);
-  if (interaction.interaction_kind !== "tool_approval") return [prompt];
+  if (
+    interaction.interaction_kind !== "tool_approval" &&
+    interaction.interaction_kind !== "recovery_decision"
+  )
+    return [prompt];
   const shell = interaction.capability === "shell.execute";
   const fields = [prompt];
   if (shell || !interaction.prompt.includes(interaction.target)) {

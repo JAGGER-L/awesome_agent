@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from awesome_agent.application import composition as application_composition
+from awesome_agent.application.change_evidence import ChangeEvidence
 from awesome_agent.application.command_results import ThreadTransitionSnapshot
 from awesome_agent.application.commands import COMMAND_OWNERS, CommandOwner
 
@@ -125,8 +126,7 @@ def test_workspace_runtime_is_one_immutable_service_graph_snapshot() -> None:
         "mem0_session",
         "mcp",
         "change_scope",
-        "change_store",
-        "change_analyzer",
+        "change_evidence",
         "change_operations",
         "workspace_branch",
         "workspace_instruction_snapshot",
@@ -134,6 +134,9 @@ def test_workspace_runtime_is_one_immutable_service_graph_snapshot() -> None:
         "web_diagnostic_code",
         "resources",
     )
+    projection = ChangeEvidence
+    assert cast(Any, projection).__dataclass_params__.frozen is True
+    assert tuple(projection.__slots__) == ("store", "analyzer", "workspace_key")
     assert not hasattr(application_composition, "_ACTIVATION_STATE_FIELDS")
     assert "runtime = self._require_runtime()" in composition
     assert "candidate = await self._build_workspace_runtime" in composition

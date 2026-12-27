@@ -25,6 +25,7 @@ from awesome_agent.agent import (
     compile_agent_graph,
 )
 from awesome_agent.application.change_commands import ChangeCommandService
+from awesome_agent.application.change_evidence import ChangeEvidence
 from awesome_agent.application.change_scope import ChangeScope
 from awesome_agent.application.command_results import (
     CommandOption,
@@ -40,7 +41,6 @@ from awesome_agent.application.contracts import (
     ApplicationResult,
     ApplicationState,
     CancelResult,
-    ChangeSetSummary,
     InitializeResult,
     InitializeStatus,
     InteractionResult,
@@ -150,8 +150,6 @@ from awesome_agent.conversation import (
     Thread,
     ThreadNotFound,
     ThreadSearchLimitExceeded,
-    ToolActivity,
-    ToolActivityOrigin,
     Turn,
     TurnBusy,
     TurnNotFound,
@@ -165,11 +163,8 @@ from awesome_agent.core.cancellation import (
 from awesome_agent.core.changes import (
     ChangeAnalyzer,
     ChangeJournal,
-    ChangeLifecycle,
     ChangeOperations,
-    merge_file_changes,
 )
-from awesome_agent.core.changes.errors import ChangeLifecycleError
 from awesome_agent.core.citations import Citation, CitationAllocator
 from awesome_agent.core.contracts import new_identifier
 from awesome_agent.core.events import (
@@ -538,8 +533,7 @@ class WorkspaceRuntime:
     mem0_session: _Mem0Session
     mcp: McpManager
     change_scope: ChangeScope
-    change_store: SQLiteChangeSetStore
-    change_analyzer: ChangeAnalyzer
+    change_evidence: ChangeEvidence
     change_operations: ChangeOperations
     workspace_branch: str | None
     workspace_instruction_snapshot: WorkspaceInstructionSnapshot
@@ -1063,10 +1057,7 @@ class _LocalApplicationBackend:
                 )
             result = ThreadReadResult(
                 view=page.view,
-                change_sets=await self._page_change_summaries(
-                    page.view.tool_activities,
-                    runtime=runtime,
-                ),
+                change_sets=await runtime.change_evidence.page_summaries(page.view),
                 has_more=page.has_more,
                 next_before_sequence=page.next_before_sequence,
             )
@@ -1792,18 +1783,21 @@ class _LocalApplicationBackend:
             pending = self._interactions.create(
                 kind=InteractionKind.RECOVERY_DECISION,
                 prompt=(
-                    "A tool may have produced side effects. Retry or abort "
-                    "this unfinished Turn?"
+                    f"{recovery.uncertain_tool or 'A tool'} may have run. "
+                    "Retry may repeat effects. Abort does not undo file changes."
                     if uncertain
                     else "Resume this unfinished Turn from its verified checkpoint?"
+                    " Abort does not undo file changes."
                 ),
                 operation=(
                     "recover_uncertain_turn" if uncertain else "recover_unfinished_turn"
                 ),
-                target=(
-                    "uncertain side-effecting tool call"
+                target=await self._require_runtime().change_evidence.recovery_target(
+                    recovery.thread_id,
+                    recovery.turn_id,
+                    fallback="uncertain side-effecting tool call"
                     if uncertain
-                    else f"unfinished Turn {recovery.turn_id}"
+                    else f"unfinished Turn {recovery.turn_id}",
                 ),
                 capability=None,
                 choices=recovery_decision_choices(uncertain=uncertain),
@@ -2864,8 +2858,9 @@ class _LocalApplicationBackend:
                 mem0_session=mem0_session,
                 mcp=candidate_mcp,
                 change_scope=change_scope,
-                change_store=change_store,
-                change_analyzer=change_analyzer,
+                change_evidence=ChangeEvidence(
+                    change_store, change_analyzer, self._workspace.key
+                ),
                 change_operations=change_operations,
                 workspace_branch=workspace_branch,
                 workspace_instruction_snapshot=workspace_instruction_snapshot,
@@ -3375,43 +3370,10 @@ class _LocalApplicationBackend:
                 )
             ),
             context_budget_tokens=config.budgets.total_context_tokens,
-            changed_file_count=await self._latest_agent_change_file_count(
-                view.tool_activities,
-                runtime=runtime,
+            changed_file_count=await runtime.change_evidence.latest_file_count(
+                thread_id
             ),
         )
-
-    async def _latest_agent_change_file_count(
-        self,
-        activities: tuple[ToolActivity, ...],
-        *,
-        runtime: WorkspaceRuntime,
-    ) -> int:
-        seen: set[str] = set()
-        for activity in reversed(activities):
-            identifier = activity.change_set_id
-            if (
-                activity.origin is not ToolActivityOrigin.AGENT
-                or identifier is None
-                or identifier in seen
-            ):
-                continue
-            seen.add(identifier)
-            change_set = await runtime.change_store.get(identifier)
-            if (
-                change_set is None
-                or change_set.workspace_key != self._workspace.key
-                or change_set.turn_id != activity.turn_id
-                or change_set.lifecycle is ChangeLifecycle.OPEN
-            ):
-                continue
-            if change_set.lifecycle is ChangeLifecycle.UNDONE:
-                return 0
-            try:
-                return len({item.path for item in merge_file_changes(change_set.files)})
-            except ChangeLifecycleError:
-                continue
-        return 0
 
     def _mem0_identity(
         self,
@@ -3563,38 +3525,6 @@ class _LocalApplicationBackend:
             display_path=str(self._workspace.display_path),
             branch=runtime.workspace_branch if include_branch and runtime else None,
         )
-
-    async def _page_change_summaries(
-        self,
-        activities: tuple[ToolActivity, ...],
-        *,
-        runtime: WorkspaceRuntime,
-    ) -> tuple[ChangeSetSummary, ...]:
-        summaries: list[ChangeSetSummary] = []
-        seen: set[str] = set()
-        for activity in activities:
-            change_set_id = activity.change_set_id
-            if change_set_id is None or change_set_id in seen:
-                continue
-            seen.add(change_set_id)
-            change_set = await runtime.change_store.get(change_set_id)
-            if change_set is None:
-                continue
-            changes = await runtime.change_analyzer.summarize(change_set_id)
-            if not changes:
-                continue
-            summaries.append(
-                ChangeSetSummary(
-                    change_set_id=change_set.id,
-                    turn_id=change_set.turn_id,
-                    operation_id=activity.operation_id,
-                    lifecycle=change_set.lifecycle.value,
-                    changes=changes,
-                    created_at=change_set.created_at,
-                    sealed_at=change_set.sealed_at,
-                )
-            )
-        return tuple(summaries)
 
 
 async def _await_shielded_task(task: asyncio.Task[None]) -> None:

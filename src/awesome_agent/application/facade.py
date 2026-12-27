@@ -45,6 +45,7 @@ from awesome_agent.application.middleware import (
     compose_middleware,
 )
 from awesome_agent.core.cancellation import finish_cancellation_safe
+from awesome_agent.core.changes.errors import PendingMutationConflict
 from awesome_agent.storage.checkpoints import CheckpointUnavailable
 from awesome_agent.storage.compatibility import ApplicationStateUnavailable
 
@@ -398,6 +399,18 @@ class LocalApplication:
             return ApplicationResult.success(await call())
         except ApplicationFailure as failure:
             return ApplicationResult.failure(failure.error)
+        except PendingMutationConflict:
+            return ApplicationResult.failure(
+                ProductError(
+                    code=ProductErrorCode.RECOVERY_REQUIRED,
+                    message=(
+                        "A pending file change conflicts with the workspace. "
+                        "Back up files and state before resolving the conflict. "
+                        "Do not retry tools or reset state."
+                    ),
+                    retryable=False,
+                )
+            )
         except CheckpointUnavailable:
             return ApplicationResult.failure(
                 ProductError(

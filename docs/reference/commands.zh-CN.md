@@ -88,6 +88,9 @@ Provider 拒绝的 key 不会保存。Mem0 与 Tavily 不同：`/auth mem0` 和 
 owning connection 运行有界只读 `quick_check`，checkpoint readiness 则通过 checkpoint
 saver 检查；两者都不会修复或重写状态。
 
+已选定 ID 的 `/diff` 为空且工作区有更早记录时，会提示 `/diff <previous_id>`，不改变默认选择。
+`/status` 的统计也包含缺少审计的已封存 Turn 记录。
+
 ## Memory 子命令
 
 | 语法 | 结果 |

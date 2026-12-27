@@ -4,6 +4,8 @@ import asyncio
 import copy
 import hashlib
 import sqlite3
+import stat
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -14,10 +16,18 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 from awesome_agent.agent import AgentState, new_agent_state
 from awesome_agent.application import composition
+from awesome_agent.application.command_results import (
+    DiffCommandPayload,
+    StatusCommandPayload,
+)
+from awesome_agent.application.commands import CommandIntent, CommandName
+from awesome_agent.application.contracts import ProductErrorCode, ThreadReadQuery
 from awesome_agent.application.facade import LocalApplication
 from awesome_agent.config import TurnConfig
 from awesome_agent.context import calculate_context_budget, estimate_messages
-from awesome_agent.conversation import Turn, TurnStatus
+from awesome_agent.conversation import ConversationService, Turn, TurnStatus
+from awesome_agent.core.changes import ChangeJournal, FileChangeKind, FileNodeType
+from awesome_agent.core.changes.ports import PendingMutation
 from awesome_agent.core.events import (
     CollectingEventSink,
     EventType,
@@ -25,15 +35,25 @@ from awesome_agent.core.events import (
     InteractionResolvedPayload,
     WarningPayload,
 )
+from awesome_agent.core.tools import (
+    ToolActivityDraft,
+    ToolExecutionOrigin,
+    ToolResult,
+    ToolStatus,
+)
 from awesome_agent.core.workspace import WorkspaceTrustService, resolve_workspace
 from awesome_agent.modeling import (
     AssistantMessage,
     SystemMessage,
     ToolCall,
+    ToolResultMessage,
     UserMessage,
 )
 from awesome_agent.protocol.jsonrpc import JsonRpcDispatcher
 from awesome_agent.storage import ApplicationSQLite
+from awesome_agent.storage.changes import FileChangeBlobStore, SQLiteChangeSetStore
+from awesome_agent.storage.checkpoints import sqlite_checkpoint_saver
+from awesome_agent.storage.conversations import SQLiteConversationRepositories
 from awesome_agent.storage.trust import SQLiteWorkspaceTrustStore
 from awesome_agent.version import PRODUCT_VERSION
 
@@ -486,6 +506,264 @@ async def _seed_recovery_application(
         states[turn.id] = state
     assert (await first.shutdown()).ok is True
     return home, workspace, turns, states
+
+
+async def _interrupt_change(
+    home: Path, workspace: Path, turn: Turn, state: AgentState, phase: str
+) -> str:
+    root = home / "state"
+    database = ApplicationSQLite(root / "application.db")
+    await database.initialize()
+    try:
+        store = SQLiteChangeSetStore(database)
+        blobs = FileChangeBlobStore(root / "change-journal")
+        identity = resolve_workspace(workspace)
+        journal = ChangeJournal(store, blobs, identity)
+        change = await journal.begin(
+            session_id="session_recovery", turn_id=turn.id, workspace=identity
+        )
+        path = workspace / "sample.txt"
+        path.write_bytes(b"old")
+        mode = stat.S_IMODE(path.stat().st_mode)
+        before, after = blobs.put(b"old"), blobs.put(b"new")
+        await store.save_pending(
+            PendingMutation(
+                id="operation_pending",
+                change_set_id=change.id,
+                workspace_key=identity.key,
+                relative_path="sample.txt",
+                kind=FileChangeKind.UPDATED,
+                node_type=FileNodeType.FILE,
+                before_hash=before,
+                before_blob=before,
+                before_mode=mode,
+                intended_after_hash=after,
+                intended_after_blob=after,
+                intended_after_mode=mode,
+                created_at=datetime.now(UTC),
+            )
+        )
+        if phase == "intent":
+            return change.id
+        path.write_bytes(b"other" if phase == "conflict" else b"new")
+        if phase in {"written", "conflict"}:
+            return change.id
+        await journal.reconcile_pending()
+        if phase == "recorded":
+            return change.id
+        repositories = SQLiteConversationRepositories(database)
+        await repositories.finalize(
+            ToolActivityDraft(
+                thread_id=turn.thread_id,
+                turn_id=turn.id,
+                operation_id="operation_agent",
+                call_id="call_recovery_1",
+                origin=ToolExecutionOrigin.AGENT,
+                tool_name="edit_file",
+                outcome="success",
+                change_set_id=change.id,
+                duration_ms=1,
+            )
+        )
+        if phase == "audited":
+            return change.id
+        result = ToolResult(
+            call_id="call_recovery_1",
+            tool_name="edit_file",
+            status=ToolStatus.SUCCESS,
+            content="edited",
+        )
+        message = ToolResultMessage(call_id=result.call_id, content=result.content)
+        state["tool_calls"] = 1
+        state["next_tool_index"] = 1
+        state["tool_results"] = [result.model_dump(mode="json")]
+        state["messages"].append(message.model_dump(mode="json"))
+        state["context_estimated_tokens"] += estimate_messages((message,))
+        async with sqlite_checkpoint_saver(root / "checkpoints.db") as saver:
+            checkpoint = empty_checkpoint()
+            checkpoint["channel_values"] = dict(state)
+            await saver.aput(
+                {"configurable": {"thread_id": turn.id, "checkpoint_ns": ""}},
+                checkpoint,
+                {},
+                {},
+            )
+        if phase == "terminal":
+            await ConversationService(store=repositories).fail_turn(
+                turn.id, "interrupted"
+            )
+        return change.id
+    finally:
+        await database.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "phase", ["intent", "written", "recorded", "audited", "checkpointed", "terminal"]
+)
+async def test_journal_evidence_survives_restart_without_claiming_tool_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("edit_file",)
+    )
+    identifier = await _interrupt_change(home, workspace, turn, states[turn.id], phase)
+    graph = CompletingRecoveryGraph(states)
+    audited = phase in {"audited", "checkpointed", "terminal"}
+    recorded = phase != "intent"
+    for restart in range(2):
+        sink = CollectingEventSink()
+        app, _, _ = await _restart_with_graph(home, workspace, graph, sink, monkeypatch)
+        try:
+            if phase == "terminal":
+                assert not _recovery_events(sink)
+            else:
+                [event] = _recovery_events(sink)
+                prompt = event.payload
+                assert prompt.target.count(identifier) == 1
+                assert "applied" in prompt.target
+                assert ("sample.txt" in prompt.target) is recorded
+                assert ("No linked tool activity" in prompt.target) is not audited
+                assert "does not undo" in prompt.prompt
+                if phase != "checkpointed":
+                    assert "edit_file" in prompt.prompt
+                    assert prompt.choices[0].decision == "abort"
+                else:
+                    assert prompt.choices[0].decision == "retry"
+                if restart == 1:
+                    assert (
+                        await app.respond_interaction(prompt.interaction_id, "abort")
+                    ).ok
+            if restart == 1:
+                page = await app.read_thread(ThreadReadQuery(thread_id=turn.thread_id))
+                assert page.ok and page.value is not None
+                [summary] = page.value.change_sets
+                assert (
+                    summary.change_set_id == identifier and summary.turn_id == turn.id
+                )
+                assert summary.operation_id == ("operation_agent" if audited else None)
+                assert len(summary.changes) == int(recorded)
+                assert len(page.value.view.tool_activities) == int(audited)
+                assert (
+                    await app.execute_command(
+                        CommandIntent(
+                            name=CommandName.RESUME, arguments=(turn.thread_id,)
+                        )
+                    )
+                ).ok
+                status = await app.execute_command(
+                    CommandIntent(name=CommandName.STATUS)
+                )
+                assert status.value is not None and status.value.kind == "result"
+                assert isinstance(status.value.payload, StatusCommandPayload)
+                assert status.value.payload.snapshot.changed_file_count == int(recorded)
+                diff = await app.execute_command(
+                    CommandIntent(name=CommandName.DIFF, arguments=(identifier,))
+                )
+                assert diff.value is not None and diff.value.kind == "result"
+                assert isinstance(diff.value.payload, DiffCommandPayload)
+                assert diff.value.payload.change_set_id == identifier
+                assert (
+                    "sample.txt" if recorded else "No recorded file changes"
+                ) in diff.value.payload.content
+            assert graph.calls == []
+            assert (workspace / "sample.txt").read_bytes() == (
+                b"new" if recorded else b"old"
+            )
+        finally:
+            await app.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_pending_conflict_keeps_user_content_across_restarts(
+    tmp_path: Path,
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("edit_file",)
+    )
+    await _interrupt_change(home, workspace, turn, states[turn.id], "conflict")
+    for _ in range(2):
+        sink = CollectingEventSink()
+        app = await composition.compose_local_application(
+            home=home, workspace=workspace, event_sink=sink, environ={}
+        )
+        try:
+            boot = await app.initialize()
+            assert (
+                boot.error is not None
+                and boot.error.code is ProductErrorCode.RECOVERY_REQUIRED
+            )
+            assert not _recovery_events(sink)
+            assert (workspace / "sample.txt").read_bytes() == b"other"
+        finally:
+            await app.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_empty_latest_set_links_only_to_the_earlier_workspace_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("edit_file",)
+    )
+    earlier = await _interrupt_change(
+        home, workspace, turn, states[turn.id], "recorded"
+    )
+    database = ApplicationSQLite(home / "state" / "application.db")
+    await database.initialize()
+    try:
+        store = SQLiteChangeSetStore(database)
+        original = await store.get(earlier)
+        assert original
+        for identifier, key in (
+            ("change_other", "foreign"),
+            ("change_empty", original.workspace_key),
+        ):
+            when = datetime.now(UTC)
+            await store.save(
+                original.model_copy(
+                    update={
+                        "id": identifier,
+                        "workspace_key": key,
+                        "files": [],
+                        "created_at": when,
+                        "sealed_at": when,
+                    }
+                )
+            )
+    finally:
+        await database.aclose()
+    sink = CollectingEventSink()
+    app, _, _ = await _restart_with_graph(
+        home, workspace, CompletingRecoveryGraph(states), sink, monkeypatch
+    )
+    try:
+        [required] = _recovery_events(sink)
+        target = required.payload.target
+        assert (
+            "change_empty" in target
+            and earlier in target
+            and "change_other" not in target
+        )
+        assert (
+            await app.respond_interaction(required.payload.interaction_id, "abort")
+        ).ok
+        page = await app.read_thread(ThreadReadQuery(thread_id=turn.thread_id))
+        assert page.value is not None
+        assert [c.change_set_id for c in page.value.change_sets] == [
+            earlier,
+            "change_empty",
+        ]
+        diff = await app.execute_command(CommandIntent(name=CommandName.DIFF))
+        assert diff.value is not None and diff.value.kind == "result"
+        assert isinstance(diff.value.payload, DiffCommandPayload)
+        assert diff.value.payload.change_set_id == "change_empty"
+        assert f"/diff {earlier}" in diff.value.payload.content
+        undo = await app.execute_command(CommandIntent(name=CommandName.UNDO))
+        assert undo.value is not None and earlier not in undo.value.model_dump_json()
+        assert (workspace / "sample.txt").read_bytes() == b"new"
+    finally:
+        await app.shutdown()
 
 
 async def _restart_with_graph(

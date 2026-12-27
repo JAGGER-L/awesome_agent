@@ -82,7 +82,12 @@ export function indexEvidence(page: ThreadPage): Map<string, Evidence> {
   const seen = new Set<string>();
   for (const change of page.change_sets) {
     const owner = ownerOf(change);
-    if (!owner || change.changes.length === 0 || seen.has(change.change_set_id))
+    const auditMissing = Boolean(change.turn_id && !change.operation_id);
+    if (
+      !owner ||
+      (!auditMissing && change.changes.length === 0) ||
+      seen.has(change.change_set_id)
+    )
       continue;
     seen.add(change.change_set_id);
     evidence(owner).changes.push({
@@ -91,6 +96,7 @@ export function indexEvidence(page: ThreadPage): Map<string, Evidence> {
       kind: "change",
       change_set_id: change.change_set_id,
       lifecycle: change.lifecycle,
+      ...(auditMissing ? { audit_missing: true } : {}),
       changes: change.changes,
     });
   }

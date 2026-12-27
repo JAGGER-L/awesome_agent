@@ -35,6 +35,28 @@ async function fixture() {
 }
 
 describe("durable Thread evidence", () => {
+  it("retains even empty Turn evidence without inventing an activity", async () => {
+    const { page, change, live } = await fixture();
+    const orphan = { ...change, operation_id: undefined, changes: [] };
+    const history = {
+      ...page,
+      view: { ...page.view, tool_activities: [] },
+      change_sets: [orphan],
+    };
+    for (const blocks of [
+      hydrateThreadPage(history).blocks,
+      reconcileTerminalTurn(live, history).blocks,
+    ]) {
+      expect(blocks.filter((b) => b.kind === "change")).toMatchObject([
+        {
+          change_set_id: change.change_set_id,
+          audit_missing: true,
+          changes: [],
+        },
+      ]);
+    }
+  });
+
   it("preserves the shared v5 change set across both projections and a split page", async () => {
     const { page, change, live } = await fixture();
     const expected = reconcileTerminalTurn(live, page).blocks.filter(

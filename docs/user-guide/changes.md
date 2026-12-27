@@ -32,6 +32,16 @@ and omits line detail. In that case the counts cover all removed and added
 lines, including identical lines. This affects presentation only. The stored
 snapshots used for restoration remain intact.
 
+An interrupted write may leave a sealed record with no file changes. When
+available, the empty diff offers the exact command for the preceding Workspace
+record. The default target of `/undo` and `/redo` stays on the latest record.
+
+If startup asks about a tool, compare the recorded paths and lifecycle with
+your files before choosing Retry. The action may run twice. Abort ends the
+Turn and leaves file changes in place. After the decision, use the displayed
+`/diff <change_set_id>` even if history says “No linked tool activity”.
+That label means the journal has no matching activity for that set.
+
 ## What Is Reversible
 
 Built-in `write_file`, `edit_file`, and `delete` preserve the before and after

@@ -44,6 +44,20 @@ describe("InteractionPrompt", () => {
     expect(frame).not.toContain("allow_once");
   });
 
+  it("includes journal evidence on recovery pages", () => {
+    const pages = approvalPages(
+      {
+        ...interaction,
+        interaction_kind: "recovery_decision",
+        prompt: "Abort does not undo.",
+        target: `Turn evidence: ${"x".repeat(270)} /diff change_one`,
+      },
+      36,
+    );
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.join("").replaceAll("\n", "")).toContain("/diff change_one");
+  });
+
   it("pages escaped command text without changing the decision", async () => {
     const request = {
       ...interaction,

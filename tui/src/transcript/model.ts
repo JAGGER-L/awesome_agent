@@ -51,6 +51,7 @@ export interface ToolGroupBlock extends BlockBase {
 }
 export interface ChangeSummaryBlock extends BlockBase {
   readonly kind: "change";
+  readonly audit_missing?: boolean;
   readonly change_set_id: string;
   readonly lifecycle: string;
   readonly changes: readonly ChangeDelta[];

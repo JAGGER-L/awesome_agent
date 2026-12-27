@@ -110,6 +110,10 @@ read-only `quick_check` through the process-owned connection, while checkpoint
 readiness is checked through the checkpoint saver. Neither check repairs or
 rewrites state.
 
+An empty `/diff` with a selected ID offers `/diff <previous_id>` when an
+earlier Workspace record exists. The hint never changes the default target.
+`/status` includes sealed Turn records even when the activity is missing.
+
 ## Memory subcommands
 
 | Syntax | Result |

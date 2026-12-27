@@ -33,6 +33,21 @@ const changes = [
 ];
 
 describe("ChangeSummary", () => {
+  it("keeps the journal link and missing audit warning visible when collapsed", () => {
+    const frame = render(
+      <ChangeSummary
+        changes={[]}
+        lifecycle="applied"
+        unlinkedId="change_empty"
+        expanded={false}
+        width={100}
+      />,
+    ).lastFrame();
+    expect(frame).toContain("No recorded file changes");
+    expect(frame).toContain("No linked tool activity");
+    expect(frame).toContain("/diff change_empty");
+  });
+
   it("folds a text change with the accepted summary", () => {
     const frame = render(
       <ChangeSummary changes={[textChange]} expanded={false} width={80} />,

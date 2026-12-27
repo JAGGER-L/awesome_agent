@@ -398,6 +398,15 @@ Retry is never implied by opening a Thread. Replaying an uncertain file
 mutation, shell, MCP, or Web call could duplicate a side effect, so the choice
 is bound to that Thread and Turn and must be made explicitly.
 
+The recovery prompt and history join journal records by Workspace, Thread
+and Turn, including an empty record left by an interrupted intent. An
+unlinked set has no `operation_id` in the existing change summary. Direct
+operations still require a matching activity. The bounded recovery preview
+lists recorded lifecycle and sample paths after redaction. A Turn can own
+several sets. A matching set or activity cannot prove that the pending call
+completed. An unresolved mutation conflict returns `recovery_required` and
+retains the pending record and the conflicting content.
+
 ## Change Journal durability
 
 Change metadata and pending intents live in Application SQLite; blobs live in
