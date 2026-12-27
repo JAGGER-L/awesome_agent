@@ -6,14 +6,14 @@
     {
       "english_source": "ARCHITECTURE.md",
       "chinese_source": "ARCHITECTURE.zh-CN.md",
-      "english_sha256": "ae5e7d00552985a24dc6bbb018d8d4a449e503061640fda4381ea34cf31f671e",
-      "chinese_sha256": "0bc17183378f92589ebe4ddc82d0f61963271b04f7c93621f3112040cc5f6668"
+      "english_sha256": "cd2f4959b10306597b64a2ddb6601a2e494f28cfd8213ff10e410c66d465d76c",
+      "chinese_sha256": "53ab69d1498470e9cfbb180796b5fc7bc1a2c0d1cbd56367db4b7613d2f3cce6"
     },
     {
       "english_source": "README.md",
       "chinese_source": "README.zh-CN.md",
-      "english_sha256": "b7c5cae7d76d191b5c38c01f943821966c6383d8195037cf219404252a357306",
-      "chinese_sha256": "e4d96118e34d95877c6be83b38ef2d76d5ecaf2f4d8e1cd3a123c6749edb16e0"
+      "english_sha256": "7e4a5faa29174e06afcb5ff3965a2585cb140defaf5e34d1825da7f0bdd37438",
+      "chinese_sha256": "2e498e7ded8869e6a975f53543c2e5ea357fffc46952e2c02f9b0a9dd42bb3a8"
     },
     {
       "english_source": "docs/README.md",
@@ -42,8 +42,8 @@
     {
       "english_source": "docs/architecture/protocol-and-tui.md",
       "chinese_source": "docs/architecture/protocol-and-tui.zh-CN.md",
-      "english_sha256": "ef1b77f8c13beb3b4c64daaaa90cb3aaf768316aeada1a1c3bef339078cb3fde",
-      "chinese_sha256": "d42716857c78ece0adc88452ba0ec515b58890b3effc5550804e92f9dd772225"
+      "english_sha256": "21bfc2b766131ac28de01f184dcf5c17a249a50fa805d484b61481a87f9c6679",
+      "chinese_sha256": "5a88628666325ed8735c42556ba3a6cd445855b05b674f83a99c57deab826bce"
     },
     {
       "english_source": "docs/architecture/request-lifecycles.md",
@@ -54,8 +54,8 @@
     {
       "english_source": "docs/architecture/security-and-dependencies.md",
       "chinese_source": "docs/architecture/security-and-dependencies.zh-CN.md",
-      "english_sha256": "23470ce89a7f1d808fbc47fd5285391d1953e3176554c571e44ba1bf21114474",
-      "chinese_sha256": "bd6170b8c95ddd6652794b7ef4bd2e3166a2e85e30d2b196bc9b1ad3e475b178"
+      "english_sha256": "763f38c63b04f15ff6cc8fe99eb8830b15c1901c462fa1fab69b445e5d60b17a",
+      "chinese_sha256": "f76ab712c54e94a779c27949a9c19d6714e6d99fbb112efc7981112eb6067935"
     },
     {
       "english_source": "docs/architecture/storage-and-recovery.md",
@@ -90,8 +90,8 @@
     {
       "english_source": "docs/concepts/workspace-thread-turn.md",
       "chinese_source": "docs/concepts/workspace-thread-turn.zh-CN.md",
-      "english_sha256": "38361a7b0d515a7499849a1c17fe1ffaec92af7655d4eda3ef409a1af2fbab3c",
-      "chinese_sha256": "b6f3d780512aa8dc03cf14be5aaa4a9b4df512a46db99fbc4d3e82b104bb159f"
+      "english_sha256": "5d6cbaaeb7c0b5e44cacc33db9efd794738b48e68d7c1a0c2becffc6892394d6",
+      "chinese_sha256": "24ab04eb3e9e425a54e0c2eb858d469ba6cd0710d94fced87cda037e00e5a0df"
     },
     {
       "english_source": "docs/development/README.md",
@@ -186,8 +186,8 @@
     {
       "english_source": "docs/reference/cli.md",
       "chinese_source": "docs/reference/cli.zh-CN.md",
-      "english_sha256": "1598e5227c704a9a15d8502d874edaacce0fca5baac0d5272208b47d7e53ec44",
-      "chinese_sha256": "c3c7ebbb8453b3561e2dcde5dd00efbe446a4413735becf43da324270a8e8fe8"
+      "english_sha256": "10336990b562bf2286aa305c2ba4f7d47d0eeebdfc8b90d3db5e0581a503b0c4",
+      "chinese_sha256": "b2ad66116656926ddae8133524883d1c2fab61f379fd7fd87a27584709c7b240"
     },
     {
       "english_source": "docs/reference/commands.md",
@@ -216,8 +216,8 @@
     {
       "english_source": "docs/reference/protocol.md",
       "chinese_source": "docs/reference/protocol.zh-CN.md",
-      "english_sha256": "d04cec2850515eb7b7d6e7bc00e5e5d98f9daa3d465c4a56d92cdea5eb1118df",
-      "chinese_sha256": "d562db060860523ec0b141448b3609c19a63fa3b6df8488690cba19fff63aebf"
+      "english_sha256": "7ba121fc7b396b2d61a77376e8d5dc7be8907ac8fdc005e854b5c9c30cb1e52c",
+      "chinese_sha256": "d4f10f1ccce598e7c3fee8d1fdb8472890166308b92770f41e7dc7663d3511be"
     },
     {
       "english_source": "docs/roadmap.md",

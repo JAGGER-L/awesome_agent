@@ -112,9 +112,9 @@ Host 绝不会通过解析序列化 result payload 来推进 readiness；类型�
 结果会先更新 Application；该路径属于 Protocol v5 wire contract。
 
 Ready 前，普通 request 会收到 JSON-RPC `-32002`，diagnostic 为 `server_not_initialized` 或
-`server_not_ready`。有意保留的例外是 `skill.list`、`skill.install` 与 `skill.remove`：三者都
+`server_not_ready`。例外包括 `workspace.trust`、`skill.list`、`skill.install` 与 `skill.remove`，四者都
 只在 Application 恰好处于 `UNINITIALIZED` 时准入。Application 会为请求保留一个互斥的
-pre-initialize transition；该 transition 活动期间，另一个 Skill 包请求或 `initialize` 会收到
+pre-initialize transition；该 transition 活动期间，另一个初始化前管理请求或 `initialize` 会收到
 `preinitialize_operation_in_progress`。请求完成不会调用 `initialize`，也不会推进 bootstrap
 phase；Application 仍处于 `UNINITIALIZED`。
 
@@ -125,6 +125,11 @@ Session 所持有的不可变 catalog。Initialize 运行期间，第二次 init
 `initialization_in_progress`。等待期间允许匹配 bootstrap 的 `interaction.respond`。
 `operation.cancel` 和 `shutdown` 是紧急 control，在 ready 前仍然允许。
 
+开始初始化后，`workspace.trust` 会收到 `trust_management_requires_uninitialized`。
+status 不接受额外参数。revoke 要求当前工作区完整键（`ws_` 加 32 位小写十六进制字符）。
+其他工作区的键、缺失键、显式 null、多余字段和尝试授予信任都会被拒绝。
+返回值描述执行后的状态，仅当本次确实移除信任时 `revoked` 为 true。
+
 ## Method catalog
 
 所有 method result 都使用下文说明的 `ApplicationResult<T>` envelope。长度是 JSON 解码后的
@@ -133,6 +138,7 @@ Unicode string 长度。
 | Method | 严格 params | 成功 value |
 | --- | --- | --- |
 | `initialize` | `protocol_version`；1–128 的 `client_name`；1–64 的 `client_version` | `InitializeResult` |
+| `workspace.trust` | `{ "action": "status" }` 或 `{ "action": "revoke", "workspace_key": string }` | 当前 `workspace_key`、`canonical_path`（1–32,768 个字符）及布尔值 `trusted`、`revoked` |
 | `skill.list` | `{}` | `{ "skills": [{ "name": string, "description": string }] }`；最多 512 个唯一且按名称排序的条目 |
 | `skill.install` | 1–4,096 的 `source_path`，不得有首尾空白、NUL、CR 或 LF；可选严格 Boolean `replace`，默认 false | `{ "name": string, "status": "installed" | "replaced" }`；name 是规范名称 |
 | `skill.remove` | 匹配 `[a-z][a-z0-9-]{0,63}` 的规范 `name` | `{ "name": string, "status": "removed" }` |

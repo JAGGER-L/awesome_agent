@@ -41,6 +41,29 @@
         "code": -32602,
         "kind": "jsonrpc_error"
       },
+      "method": "workspace.trust",
+      "name": "workspace.trust.revoke.unconfirmed",
+      "params": {
+        "action": "revoke"
+      }
+    },
+    {
+      "expected": {
+        "code": -32602,
+        "kind": "jsonrpc_error"
+      },
+      "method": "workspace.trust",
+      "name": "workspace.trust.status.unexpected_key",
+      "params": {
+        "action": "status",
+        "workspace_key": null
+      }
+    },
+    {
+      "expected": {
+        "code": -32602,
+        "kind": "jsonrpc_error"
+      },
       "method": "skill.list",
       "name": "skill.list.extra",
       "params": {

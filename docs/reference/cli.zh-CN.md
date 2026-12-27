@@ -1,10 +1,10 @@
 # CLI 与键盘参考
 
-公共 `awesome` 可执行文件提供 Ink 终端界面、headless 单 Turn 模式和本地 User Skill
+公共 `awesome` 可执行文件提供 Ink 终端界面、headless 单 Turn 模式、工作区信任管理和本地 User Skill
 包管理。官方安装器打包了
 私有 Node.js 22.23.1
 runtime，因此使用安装器的用户不需要预装 Node。从源码运行或直接安装 npm 包，需要
-Node.js 22.23.1 或更高版本。Ink 界面还需要交互式 stdin 和 stdout；`awesome run` 和不需要
+Node.js 22.23.1 或更高版本。Ink 界面还需要交互式 stdin 和 stdout；`awesome run`、`awesome trust` 和不需要
 提示确认的 `awesome skills` 命令是受支持的非交互界面。客户端会通过其启动环境发现并启动
 一个私有 `awesome-core` 进程；Core 执行所有模型、状态、工具和 Skill 包操作。
 
@@ -13,6 +13,8 @@ Node.js 22.23.1 或更高版本。Ink 界面还需要交互式 stdin 和 stdout�
 ```text
 Usage: awesome [--continue | --resume [thread_id]]
        awesome run <prompt> [--new | --thread <id>] [options]
+       awesome trust status
+       awesome trust revoke <workspace_key>
        awesome skills list
        awesome skills install <local-directory-or-zip> [--replace]
        awesome skills remove <name> [--yes]
@@ -27,10 +29,15 @@ Headless run options:
   --new                  Create a new thread (default)
   --thread <id>          Run in the selected existing thread
   --format <text|json>   Select final output format (default: text)
-  --trust-workspace      Trust this workspace for the current startup flow
+  --trust-workspace      Persist trust for this canonical path across sessions
   --permission-mode <request_approval|accept_edits|full_access>
                          Select the process-local permission mode
   --allow-network        Declare network intent for this process only
+
+Workspace trust:
+  status                 Show the current canonical path, key and saved trust
+  revoke <workspace_key> Remove trust here only. Close active sessions first.
+                         History, credentials and extension settings remain.
 
 Skill management:
   list                   List installed User Skills
@@ -48,6 +55,8 @@ Skill management:
 | `awesome --resume <thread_id>` | 恢复一个精确或可接受缩写的 Thread ID。 |
 | `awesome run "<prompt>"` | 在新 Thread 中运行一个 Turn，并打印最终回答。 |
 | `awesome run "<prompt>" --thread <id>` | 在精确指定的现有 Thread 中运行一个 Turn。 |
+| `awesome trust status` | 查看启动目录的规范路径、工作区键和已保存的信任状态。 |
+| `awesome trust revoke <workspace_key>` | 使用完整工作区键，仅撤回当前目录的信任。 |
 | `awesome skills list` | 按名称列出有效的已安装 User Skill 包。 |
 | `awesome skills install <path>` | 校验、stage 本地目录或 ZIP，再通过 no-replace rename 发布。 |
 | `awesome skills install <path> --replace` | 通过可恢复的 quarantine 事务替换已安装包。 |
@@ -63,6 +72,17 @@ Core 前被拒绝。
 
 启动目录就是 Workspace。允许普通输入之前，会先解决信任、本地状态兼容性和 Core/TUI
 protocol 兼容性。见[文件与状态](files-and-state.zh-CN.md)和 [Protocol v5](protocol.zh-CN.md)。
+
+## 查看或撤回信任
+
+在项目目录执行 `awesome trust status`，核对规范路径。信任会跨会话保存，非交互式
+`--trust-workspace` 也一样。关闭正在使用这个目录的会话，再复制状态中给出的完整
+`awesome trust revoke <workspace_key>` 命令，以完整工作区键确认目标。缩写、其他目录的键和
+`--yes` 均不能授权撤回。
+
+两条命令都不需要 TTY，执行后退出，不激活工作区。存在活跃会话或数据库不兼容时，撤回会被阻止。
+重复撤回显示 “Not trusted”。下次启动重新询问信任。历史、凭据、变更日志和扩展设置保留。
+非交互式执行需要信任但未重新授权时退出码为 3。
 
 ## 本地 Skill 包管理
 
@@ -207,7 +227,7 @@ Turn 上下文。它们不会改变启动工作目录。
 - Enter 执行选中命令一次。
 - Escape 关闭命令列表，不改变草稿。
 - Picker 以及 Trust、Approval、Auth、Secret、Recovery 和 Fatal 界面显示时独占输入。
-  Up/Down 选择，Enter 确认，Escape 根据该界面取消或拒绝。
+  Up/Down 选择，Enter 确认，Escape 根据该界面取消或拒绝。恢复面板的 Escape 仅打开退出选项，默认返回恢复面板。
 - Ctrl+O 切换所有有界、可展开详情，包括 Thinking、工具序列、诊断、Diff、Undo 和 Redo
   输出。
 

@@ -59,6 +59,39 @@
       }
     },
     {
+      "method": "workspace.trust",
+      "name": "workspace.trust.status",
+      "params": {
+        "action": "status"
+      },
+      "result": {
+        "ok": true,
+        "value": {
+          "canonical_path": "C:\\workspace",
+          "revoked": false,
+          "trusted": true,
+          "workspace_key": "ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "method": "workspace.trust",
+      "name": "workspace.trust.revoke",
+      "params": {
+        "action": "revoke",
+        "workspace_key": "ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "result": {
+        "ok": true,
+        "value": {
+          "canonical_path": "C:\\workspace",
+          "revoked": true,
+          "trusted": false,
+          "workspace_key": "ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
       "method": "skill.list",
       "name": "skill.list",
       "params": {},

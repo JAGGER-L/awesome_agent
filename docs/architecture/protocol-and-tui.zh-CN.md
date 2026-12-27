@@ -47,6 +47,7 @@ Python object，这里仍是最终不变量边界。
 | 方法 | 用途 |
 | --- | --- |
 | `initialize` | 协商身份并执行启动/bootstrap |
+| `workspace.trust` | 初始化前查询或撤回当前目录的持久信任 |
 | `skill.list` | 在初始化前列出有效的已安装 User Skill 包 |
 | `skill.install` | 在初始化前校验并安装或替换一个本地 User Skill 包 |
 | `skill.remove` | 在初始化前移除一个已安装 User Skill 包 |
@@ -133,7 +134,11 @@ Host 在 dispatch 前把 method 映射到封闭的 `ApplicationOperation` 集合
 查询 admission decision。它只负责把拒绝转换到 wire；不会维护另一套 phase enum，也不会
 检查序列化 request/result payload 来推进 readiness。
 
-三个私有 `skill.*` method 是 plain `UNINITIALIZED` 状态下唯一看似普通但可用的方法。它们
+信任管理 CLI 不加载项目输入或执行迁移。撤回时核对当前工作区键，在写入完成前持有共享状态租约、
+排他的路径和实体租约。正常启动在持有租约后再次核对持久信任，随后才激活项目输入。
+信任管理命令完成请求后关闭私有进程。
+
+`workspace.trust` 与三个私有 `skill.*` method 仅在 `UNINITIALIZED` 下可用。它们
 共用一个由 Application 持有的 pre-initialize guard，彼此互斥，也与 `initialize` 互斥，且绝不
 自行初始化 Application。一个请求完成后，私有 client 可以初始化同一个 Core，discovery 会
 观察到变更后的 User 包目录。官方 `awesome skills` CLI 则执行一个请求后关闭 Core。两条路径

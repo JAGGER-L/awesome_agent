@@ -142,6 +142,30 @@ describe("headless CLI through the real private Core", () => {
         thread_id: result.thread_id,
         turn_id: expect.not.stringMatching(result.turn_id),
       });
+      if (provider === "deepseek") {
+        const invoke = async (...argv: string[]) => {
+          stdout.length = stderr.length = 0;
+          return await runCli({ ...dependencies, argv });
+        };
+        expect(await invoke("trust", "status")).toBe(0);
+        const key = stdout
+          .join("")
+          .match(/awesome trust revoke (ws_[a-f0-9]{32})/u)?.[1];
+        if (!key) throw new Error("Missing confirmed target");
+        expect(await invoke("trust", "revoke", key)).toBe(0);
+        expect(stdout.join("")).toContain("Trust revoked");
+        expect(
+          await invoke("run", "verify", "--thread", result.thread_id),
+        ).toBe(3);
+        expect(stdout).toEqual([]);
+        expect(stderr.join("")).toContain("Workspace trust is required");
+        expect(await invoke("trust", "status")).toBe(0);
+        expect(stdout.join("")).toContain("Not trusted");
+        expect(await runInThread(result.thread_id)).toBe(0);
+        expect(JSON.parse(stdout.join(""))).toMatchObject({
+          thread_id: result.thread_id,
+        });
+      }
     }
   }, 60_000);
 });

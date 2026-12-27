@@ -154,6 +154,10 @@ Application resolves canonical workspace
                                    No  -> exit without persisting denial
 ```
 
+信任会按规范目录跨会话保存。`awesome trust status` 和 `awesome trust revoke <workspace_key>`
+在初始化前调用 `workspace.trust`，随后关闭 Core。撤回需要匹配的工作区键、共享状态租约
+以及两个排他工作区租约。正常激活在取得租约后复查信任。撤回保留其他状态。
+
 建立信任前，不会加载项目控制的配置、指令、Skills 和 MCP 声明。
 
 激活还会取得两个独占 session lease：一个对应规范 workspace path key，另一个对应已打开
@@ -339,7 +343,7 @@ Application 与 LangGraph 数据库之间不可避免的提交窗口，而不会
 ### Application Host
 
 - **职责：** 工作区初始化、配置解析、Thread/Turn 生命周期、命令、前台 operation
-  串行化、interaction、取消、事件投影、恢复、组装，以及初始化前的本地 User Skill 包 use case。
+  串行化、interaction、取消、事件投影、恢复、组装，以及初始化前的信任管理与本地 User Skill 包管理。
 - **不负责：** 模型推理、图路由、工具实现或 UI 渲染。
 - **主要文件：** `application/facade.py`、`application/composition.py`、
   `application/bootstrap.py`、`application/turns.py`、
@@ -354,8 +358,8 @@ operation 是否准入，并把拒绝转换成既有的 Protocol v5 握手错误
 machine，也不解析 response payload 来推断 readiness。这次内部所有权迁移不会改变
 Protocol v5 的 request、result 或 error 形状。
 
-私有 `skill.list`、`skill.install` 与 `skill.remove` operation 只在该 phase 恰好为
-`UNINITIALIZED` 时准入。一个由 Application 持有的 pre-initialize transition 使三者彼此
+私有 `workspace.trust`、`skill.list`、`skill.install` 与 `skill.remove` operation 只在该 phase 恰好为
+`UNINITIALIZED` 时准入。一个由 Application 持有的 pre-initialize transition 使四者彼此
 互斥，也与 `initialize` 互斥；完成后 phase 不变，也不会构建 Workspace Runtime。私有 client
 随后可以初始化同一个 Core，并发现变更后的 User package tree。官方 `awesome skills` CLI 是
 一次性的，会在取得结果后关闭 Core。两条路径都不会热更新已经初始化的 Session 所持有的
@@ -697,7 +701,7 @@ Protocol v5 发布 catalog，使 Ink 无需复制 model 或 Provider 枚举。
 
 | 状态 | 所有者 | 位置 | 生命周期 |
 | --- | --- | --- | --- |
-| 工作区信任 | Application Storage | `state/application.db` | 直到用户数据被移除 |
+| 工作区信任 | Application Storage | `state/application.db` | 直到撤回信任或移除状态 |
 | Thread、直接父级 lineage、Turn、transcript、summary | Conversation + Storage | `state/application.db` | 持久本地历史 |
 | Tool activity summary | Storage | `state/application.db` | 有界本地历史 |
 | Agent graph channel | LangGraph | `state/checkpoints.db` | 仅未完成 Turn |

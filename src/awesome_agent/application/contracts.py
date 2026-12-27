@@ -67,6 +67,34 @@ class ProviderCredentialSetStatus(StrEnum):
     CONFIRM_UNVERIFIED = "confirm_unverified"
 
 
+class WorkspaceTrustRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    action: Literal["status", "revoke"]
+    workspace_key: str | None = Field(default=None, pattern=r"^ws_[a-f0-9]{32}$")
+
+    @model_validator(mode="after")
+    def require_exact_target(self) -> Self:
+        if self.action == "status" and "workspace_key" in self.model_fields_set:
+            raise ValueError("Status uses only the current directory.")
+        if self.action == "revoke" and self.workspace_key is None:
+            raise ValueError("Revocation requires the current workspace key.")
+        return self
+
+
+class WorkspaceTrustResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    workspace_key: str = Field(pattern=r"^ws_[a-f0-9]{32}$")
+    canonical_path: str = Field(min_length=1, max_length=32768)
+    trusted: bool
+    revoked: bool
+
+    @model_validator(mode="after")
+    def consistent_status(self) -> Self:
+        if self.revoked and self.trusted:
+            raise ValueError("Trust cannot be both retained and revoked.")
+        return self
+
+
 class ProviderCredentialSetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 

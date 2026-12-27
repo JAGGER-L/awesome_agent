@@ -12,6 +12,10 @@ with that canonical Workspace, while the live session also holds path- and
 identity-based leases so two Awesome processes cannot recover or mutate the
 same project through different aliases at the same time.
 
+Trust persists for that path even if you replace a project there. Before
+opening a replacement, review `awesome trust status` and use the displayed
+revocation command. See the [CLI reference](../reference/cli.md).
+
 Trust happens before project-controlled inputs are activated. The persistent
 trust key and the live identity/lease checks are deliberately separate:
 

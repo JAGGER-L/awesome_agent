@@ -84,6 +84,10 @@ you trust it. Choose Yes only for projects you are comfortable allowing Awesome
 to read and work in. Awesome starts in Request approval mode; use
 `/permissions` to review or change the active Thread's mode.
 
+Trust persists for the canonical directory across sessions, including when
+granted with `--trust-workspace`. Run `awesome trust status` there to review
+the path and get the exact revocation command.
+
 After trust, a plain root `AGENTS.md` is read once as the session's project
 instructions. Unsafe, non-UTF-8, binary, changing, or oversized files are
 ignored as a whole and remain visible as a warning in Welcome, the status line,

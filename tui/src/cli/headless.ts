@@ -131,7 +131,9 @@ async function executeHeadless(
     startup = await beginStartup(surface, launchIntent);
     if (startup.kind === "trust_required") {
       if (!intent.trustWorkspace)
-        return unresolved("Workspace trust is required.");
+        return unresolved(
+          "Workspace trust is required. --trust-workspace saves trust for this canonical path across sessions. Review with awesome trust status.",
+        );
       const continued = await startupController.respondTrust(startup, "trust");
       if (continued.kind === "exit") {
         return unresolved("Workspace trust was not granted.");

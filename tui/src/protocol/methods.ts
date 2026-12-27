@@ -137,11 +137,37 @@ export const providerCredentialSetResultSchema = z.strictObject({
   code: boundedText(1, 128),
 });
 
+const workspaceKey = z
+  .string()
+  .length(35)
+  .regex(/^ws_[a-f0-9]{32}$/u);
+const workspaceTrustResult = z
+  .strictObject({
+    workspace_key: workspaceKey,
+    canonical_path: boundedText(1, 32768),
+    trusted: z.boolean(),
+    revoked: z.boolean(),
+  })
+  .refine(
+    (value) => !(value.trusted && value.revoked),
+    "Revoked trust cannot remain active",
+  );
 export const methodSchemas = {
   initialize: {
     params: initializeParamsSchema,
     value: initializeResultSchema,
     result: applicationResultSchema(initializeResultSchema),
+  },
+  "workspace.trust": {
+    params: z.discriminatedUnion("action", [
+      z.strictObject({ action: z.literal("status") }),
+      z.strictObject({
+        action: z.literal("revoke"),
+        workspace_key: workspaceKey,
+      }),
+    ]),
+    value: workspaceTrustResult,
+    result: applicationResultSchema(workspaceTrustResult),
   },
   "skill.list": {
     params: emptyParamsSchema,

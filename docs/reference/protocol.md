@@ -133,11 +133,11 @@ initialize and interaction outcomes update Application first. This ownership
 is internal and remains part of the Protocol v5 wire contract.
 
 Before ready, ordinary requests receive JSON-RPC `-32002` with diagnostic
-`server_not_initialized` or `server_not_ready`. The deliberate exception is
-`skill.list`, `skill.install`, and `skill.remove`: each is admitted only while
+`server_not_initialized` or `server_not_ready`. The exceptions are
+`workspace.trust`, `skill.list`, `skill.install` and `skill.remove`. Each is admitted only while
 Application is exactly `UNINITIALIZED`. Application reserves one mutually
 exclusive pre-initialize transition for the request. While it is active,
-another Skill package request or `initialize` receives
+another pre-initialize management request or `initialize` receives
 `preinitialize_operation_in_progress`. Completion does not call `initialize`
 or advance the bootstrap phase; Application remains `UNINITIALIZED`.
 
@@ -151,6 +151,13 @@ second initialize receives `initialization_in_progress`. A matching bootstrap
 `interaction.respond` is admitted while waiting. `operation.cancel` and
 `shutdown` are urgent controls and remain admitted before ready.
 
+After initialization starts, `workspace.trust` receives
+`trust_management_requires_uninitialized`. Status accepts no additional keys.
+Revoke requires the exact current key (`ws_` and 32 lowercase hexadecimal
+characters). An unrelated key, missing key, explicit null, extra field or
+attempt to grant trust is refused. The result describes the post-operation
+state. `revoked` is true only when this request removed trust.
+
 ## Method catalog
 
 All method results use the `ApplicationResult<T>` envelope described below.
@@ -159,6 +166,7 @@ Lengths are Unicode string lengths after JSON decoding.
 | Method | Strict params | Successful value |
 | --- | --- | --- |
 | `initialize` | `protocol_version`; `client_name` 1–128; `client_version` 1–64 | `InitializeResult` |
+| `workspace.trust` | `{ "action": "status" }` or `{ "action": "revoke", "workspace_key": string }` | Current `workspace_key`, `canonical_path` (1–32,768 characters), boolean `trusted` and `revoked` |
 | `skill.list` | `{}` | `{ "skills": [{ "name": string, "description": string }] }`; at most 512 entries, unique and name-sorted |
 | `skill.install` | `source_path` 1–4,096 with no surrounding whitespace, NUL, CR, or LF; optional strict Boolean `replace`, default false | `{ "name": string, "status": "installed" | "replaced" }`; name is canonical |
 | `skill.remove` | canonical `name` matching `[a-z][a-z0-9-]{0,63}` | `{ "name": string, "status": "removed" }` |

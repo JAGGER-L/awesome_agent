@@ -35,6 +35,8 @@ from awesome_agent.application.contracts import (
     ThreadReadResult,
     ThreadSearchQuery,
     WorkspacePresentation,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
     thread_display_id,
 )
 from awesome_agent.application.errors import ApplicationFailure
@@ -57,6 +59,10 @@ class ApplicationFacade(Protocol):
     ) -> BootstrapRejection | None: ...
 
     async def initialize(self) -> ApplicationResult[InitializeResult]: ...
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]: ...
 
     async def list_skills(self) -> ApplicationResult[SkillListResult]: ...
 
@@ -120,6 +126,10 @@ class ApplicationFacade(Protocol):
 
 class _ApplicationBackend(Protocol):
     async def initialize_application(self) -> InitializeResult: ...
+
+    async def manage_workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> WorkspaceTrustResult: ...
 
     async def list_skill_packages(self) -> SkillListResult: ...
 
@@ -235,6 +245,14 @@ class LocalApplication:
                 self._backend.initialize_application
             )
         return self._initialize_result
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]:
+        return await self._invoke_preinitialize(
+            ApplicationOperation.WORKSPACE_TRUST,
+            lambda: self._backend.manage_workspace_trust(request),
+        )
 
     async def list_skills(self) -> ApplicationResult[SkillListResult]:
         return await self._invoke_preinitialize(
@@ -533,5 +551,7 @@ __all__ = [
     "ThreadReadResult",
     "ThreadSearchQuery",
     "WorkspacePresentation",
+    "WorkspaceTrustRequest",
+    "WorkspaceTrustResult",
     "thread_display_id",
 ]

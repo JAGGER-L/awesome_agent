@@ -76,8 +76,13 @@ _SKILL_MANAGEMENT_REQUIRES_UNINITIALIZED = BootstrapRejection(
     message="Skill package management is only available before initialization",
     diagnostic_code="skill_management_requires_uninitialized",
 )
-_SKILL_MANAGEMENT_OPERATIONS = frozenset(
+_TRUST_MANAGEMENT_REQUIRES_UNINITIALIZED = BootstrapRejection(
+    message="Manage workspace trust before initialization in a separate session",
+    diagnostic_code="trust_management_requires_uninitialized",
+)
+_PREINITIALIZE_OPERATIONS = frozenset(
     {
+        ApplicationOperation.WORKSPACE_TRUST,
         ApplicationOperation.SKILL_LIST,
         ApplicationOperation.SKILL_INSTALL,
         ApplicationOperation.SKILL_REMOVE,
@@ -128,8 +133,10 @@ class ApplicationBootstrap:
 
         if operation is not None and type(operation) is not ApplicationOperation:
             raise TypeError("Bootstrap admission requires an ApplicationOperation.")
-        if operation in _SKILL_MANAGEMENT_OPERATIONS:
+        if operation in _PREINITIALIZE_OPERATIONS:
             if self._phase is not BootstrapPhase.UNINITIALIZED:
+                if operation is ApplicationOperation.WORKSPACE_TRUST:
+                    return _TRUST_MANAGEMENT_REQUIRES_UNINITIALIZED
                 return _SKILL_MANAGEMENT_REQUIRES_UNINITIALIZED
             if self._active_preinitialize is not None:
                 return _PREINITIALIZE_OPERATION_IN_PROGRESS
@@ -177,7 +184,7 @@ class ApplicationBootstrap:
         self,
         operation: ApplicationOperation,
     ) -> _PreInitializeTransition:
-        if operation not in _SKILL_MANAGEMENT_OPERATIONS:
+        if operation not in _PREINITIALIZE_OPERATIONS:
             raise ValueError("Operation is not available before initialization.")
         rejection = self.rejection(operation)
         if rejection is not None:

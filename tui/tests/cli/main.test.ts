@@ -125,6 +125,17 @@ function harness(overrides: Partial<CliDependencies> = {}) {
   const stderr: string[] = [];
   const surface = {
     request: vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === "workspace.trust") {
+        return {
+          ok: true,
+          value: {
+            workspace_key: `ws_${"a".repeat(32)}`,
+            canonical_path: "E:\\project\u001b[31m",
+            trusted: params.action === "status",
+            revoked: params.action === "revoke",
+          },
+        };
+      }
       if (method === "skill.list") {
         return { ok: true, value: { skills: [] } };
       }
@@ -341,6 +352,46 @@ describe("runCli", () => {
     expect(value.dependencies.renderApplication).not.toHaveBeenCalled();
     expect(value.surface.close).toHaveBeenCalledOnce();
     expect(value.stdout.join("")).toBe("durable answer\n");
+  });
+
+  it.each([
+    "status",
+    "revoke",
+  ])("manages trust with %s before initialization and exits", async (action) => {
+    const key = `ws_${"a".repeat(32)}`;
+    const value = harness({
+      argv: ["trust", action, ...(action === "status" ? [] : [key])],
+      stdinIsTTY: false,
+      stdoutIsTTY: false,
+    });
+    expect(await runCli(value.dependencies)).toBe(0);
+    expect(value.dependencies.startApplication).not.toHaveBeenCalled();
+    expect(value.surface.request).toHaveBeenCalledWith(
+      "workspace.trust",
+      action === "status" ? { action } : { action, workspace_key: key },
+    );
+    expect(value.surface.close).toHaveBeenCalledOnce();
+    const output = value.stdout.join("");
+    expect(output).toContain(
+      action === "status" ? `awesome trust revoke ${key}` : "Trust revoked",
+    );
+    expect(output).toContain("E:");
+    expect(output).not.toContain("\u001b");
+    expect(value.stderr).toEqual([]);
+  });
+
+  it.each([
+    ["trust"],
+    ["trust", "status", "extra"],
+    ["trust", "revoke"],
+    ["trust", "revoke", "ws_a"],
+    ["trust", "revoke", "--yes"],
+  ])("rejects unconfirmed trust management %s", async (...argv) => {
+    const value = harness({ argv });
+    expect(await runCli(value.dependencies)).toBe(2);
+    expect(value.dependencies.startSurface).not.toHaveBeenCalled();
+    expect(value.stderr.join("")).toContain("canonical path");
+    expect(value.stderr.join("")).toContain("awesome trust revoke");
   });
 
   it("runs Skills list before initialize without requiring a TTY or Ink", async () => {

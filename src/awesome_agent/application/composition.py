@@ -61,6 +61,8 @@ from awesome_agent.application.contracts import (
     ThreadReadResult,
     ThreadSearchQuery,
     WorkspacePresentation,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
     thread_display_id,
 )
 from awesome_agent.application.conversation_commands import ConversationCommandService
@@ -643,6 +645,69 @@ class _LocalApplicationBackend:
         self._bootstrap_lock = asyncio.Lock()
         self._close_lock = asyncio.Lock()
 
+    async def manage_workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> WorkspaceTrustResult:
+        """Never load project inputs or migrate state to manage trust."""
+        async with self._bootstrap_lock:
+            if (
+                request.action == "revoke"
+                and request.workspace_key != self._workspace.key
+            ):
+                raise _application_failure(
+                    ProductErrorCode.WORKSPACE_NOT_TRUSTED,
+                    "Workspace key mismatch. Run awesome trust status here first.",
+                )
+            try:
+                with StateLease.acquire(self._paths.home, StateLeaseMode.SHARED):
+                    if request.action == "revoke":
+                        self._prepare_workspace_activation()
+                    try:
+                        return await self._trust_record(request)
+                    finally:
+                        self._close_workspace_leases()
+            except StateLeaseUnavailable as error:
+                raise _application_failure(
+                    ProductErrorCode.OPERATION_BUSY,
+                    "Local state is in use. Close other sessions and try again.",
+                    retryable=True,
+                ) from error
+
+    async def _trust_record(
+        self, request: WorkspaceTrustRequest
+    ) -> WorkspaceTrustResult:
+        preflight = await self._database.preflight()
+        trusted = False
+        revoked = False
+        if preflight.compatibility is StateCompatibility.CURRENT:
+            try:
+                await self._database.initialize()
+                trusted = (
+                    await self._trust.status(self._workspace) is TrustStatus.TRUSTED
+                )
+                if trusted and request.action == "revoke":
+                    require_workspace_identity(self._workspace)
+                    revoked = await self._trust.revoke(self._workspace)
+                    trusted = False
+            except WorkspaceIdentityChanged as error:
+                raise _application_failure(
+                    ProductErrorCode.WORKSPACE_NOT_TRUSTED,
+                    "The workspace root changed. Run awesome trust status again.",
+                ) from error
+            finally:
+                await self._database.suspend()
+        elif preflight.compatibility is not StateCompatibility.NEW:
+            raise _application_failure(
+                ProductErrorCode.STATE_UNAVAILABLE,
+                "Trust management requires compatible state. No migration was run.",
+            )
+        return WorkspaceTrustResult(
+            workspace_key=self._workspace.key,
+            canonical_path=str(self._workspace.canonical_path),
+            trusted=trusted,
+            revoked=revoked,
+        )
+
     async def list_skill_packages(self) -> SkillListResult:
         return await self._skill_management.list()
 
@@ -727,7 +792,7 @@ class _LocalApplicationBackend:
                     kind=InteractionKind.WORKSPACE_TRUST,
                     prompt="Trust this workspace?",
                     operation="trust",
-                    target=str(self._workspace.display_path),
+                    target=str(self._workspace.canonical_path),
                     capability=None,
                     choices=workspace_trust_choices(),
                 )
@@ -2231,6 +2296,12 @@ class _LocalApplicationBackend:
         previous_runtime = self._runtime
         self._prepare_workspace_activation()
         try:
+            # Trust may have been revoked between the bootstrap read and both leases.
+            if await self._trust.status(self._workspace) is not TrustStatus.TRUSTED:
+                raise _application_failure(
+                    ProductErrorCode.WORKSPACE_NOT_TRUSTED,
+                    "Workspace trust changed. Restart Awesome to review it.",
+                )
             await self._activate()
         except BaseException:
             if previous_runtime is None and self._runtime is None:

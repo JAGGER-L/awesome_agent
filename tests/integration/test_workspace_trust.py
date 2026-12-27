@@ -6,6 +6,7 @@ import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, closing
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import Mock
 
 import pytest
@@ -18,6 +19,7 @@ from awesome_agent.application.contracts import (
     ThreadListQuery,
 )
 from awesome_agent.config import load_config_sources
+from awesome_agent.conversation import ConversationService
 from awesome_agent.core.events import (
     CollectingEventSink,
     EventEnvelope,
@@ -28,11 +30,14 @@ from awesome_agent.core.events import (
 )
 from awesome_agent.core.workspace import (
     TrustStatus,
+    WorkspaceIdentity,
     WorkspaceTrustService,
     resolve_workspace,
 )
 from awesome_agent.extensions.skills import discover_skills
+from awesome_agent.protocol.jsonrpc import JsonRpcDispatcher
 from awesome_agent.storage import ApplicationSQLite, application_sqlite
+from awesome_agent.storage.conversations import SQLiteConversationRepositories
 from awesome_agent.storage.database import initialize_application_database
 from awesome_agent.storage.state_lease import StateLease, StateLeaseMode
 from awesome_agent.storage.trust import SQLiteWorkspaceTrustStore
@@ -79,6 +84,159 @@ async def _trust_service(path: Path) -> AsyncIterator[WorkspaceTrustService]:
         yield WorkspaceTrustService(SQLiteWorkspaceTrustStore(database))
     finally:
         await database.aclose()
+
+
+async def _manage_trust(
+    home: Path, workspace: Path, key: str | None = None
+) -> dict[str, Any]:
+    app = await composition.compose_local_application(
+        home=home, workspace=workspace, event_sink=CollectingEventSink(), environ={}
+    )
+    try:
+        frame = await JsonRpcDispatcher(app).dispatch(
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "workspace.trust",
+                "params": {"action": "status"}
+                if key is None
+                else {"action": "revoke", "workspace_key": key},
+            }
+        )
+        assert frame is not None and "result" in frame, frame
+        return cast(dict[str, Any], frame["result"])
+    finally:
+        _unwrap(await app.shutdown())
+
+
+@pytest.mark.asyncio
+async def test_trust_management_does_not_bootstrap_and_revokes_only_the_confirmed_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    workspace, other = tmp_path / "work one", tmp_path / "other"
+    workspace.mkdir()
+    other.mkdir()
+    identity = resolve_workspace(workspace)
+    with monkeypatch.context() as patch:
+        for name in (
+            "load_config_sources",
+            "discover_skills",
+            "_mcp_configs",
+            "_git_branch",
+            "compile_agent_graph",
+        ):
+            patch.setattr(
+                composition, name, Mock(side_effect=AssertionError("must not activate"))
+            )
+        initial = await _manage_trust(home, workspace)
+        assert initial["value"] == {
+            "workspace_key": identity.key,
+            "canonical_path": str(identity.canonical_path),
+            "trusted": False,
+            "revoked": False,
+        }
+        assert not (home / "state" / "application.db").exists()
+    database = ApplicationSQLite(home / "state" / "application.db")
+    await database.initialize()
+    try:
+        trust = WorkspaceTrustService(SQLiteWorkspaceTrustStore(database))
+        await trust.accept(identity)
+        await trust.accept(resolve_workspace(other))
+        thread = await ConversationService(
+            store=SQLiteConversationRepositories(database)
+        ).create_thread(identity.key, "keep me")
+    finally:
+        await database.aclose()
+    active = await composition.compose_local_application(
+        home=home, workspace=workspace, event_sink=CollectingEventSink(), environ={}
+    )
+    try:
+        assert _unwrap(await active.initialize()).status is InitializeStatus.READY
+        denied = await _manage_trust(home, workspace, identity.key)
+        assert denied["error"]["code"] == "operation_busy"
+        assert (await _manage_trust(home, workspace))["value"]["trusted"] is True
+    finally:
+        _unwrap(await active.shutdown())
+    with monkeypatch.context() as patch:
+        for name in (
+            "load_config_sources",
+            "discover_skills",
+            "_mcp_configs",
+            "_git_branch",
+            "compile_agent_graph",
+        ):
+            patch.setattr(
+                composition, name, Mock(side_effect=AssertionError("must not activate"))
+            )
+        mismatch = await _manage_trust(home, other, identity.key)
+        assert mismatch["error"]["code"] == "workspace_not_trusted"
+        done = await _manage_trust(home, workspace, identity.key)
+        assert done["value"]["revoked"] is True and done["value"]["trusted"] is False
+        repeat = await _manage_trust(home, workspace, identity.key)
+        assert repeat["value"]["revoked"] is False
+        assert (await _manage_trust(home, other))["value"]["trusted"] is True
+    restarted = await composition.compose_local_application(
+        home=home, workspace=workspace, event_sink=CollectingEventSink(), environ={}
+    )
+    try:
+        pending = _unwrap(await restarted.initialize())
+        assert (
+            pending.status is InitializeStatus.TRUST_REQUIRED and pending.interaction_id
+        )
+        _unwrap(await restarted.respond_interaction(pending.interaction_id, "trust"))
+        assert [
+            item.id
+            for item in _unwrap(await restarted.list_threads(ThreadListQuery())).threads
+        ] == [thread.id]
+    finally:
+        _unwrap(await restarted.shutdown())
+
+
+@pytest.mark.asyncio
+async def test_trust_revoked_between_bootstrap_read_and_lease_blocks_activation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    identity = resolve_workspace(workspace)
+    async with _trust_service(home / "state" / "application.db") as trust:
+        await trust.accept(identity)
+    first_read = asyncio.Event()
+    proceed = asyncio.Event()
+    original = WorkspaceTrustService.status
+
+    async def pause_once(
+        service: WorkspaceTrustService, workspace: WorkspaceIdentity
+    ) -> TrustStatus:
+        result = await original(service, workspace)
+        if not first_read.is_set():
+            first_read.set()
+            await proceed.wait()
+        return result
+
+    branch = Mock(return_value="main")
+    monkeypatch.setattr(composition, "_git_branch", branch)
+    monkeypatch.setattr(WorkspaceTrustService, "status", pause_once)
+    app = await composition.compose_local_application(
+        home=home, workspace=workspace, event_sink=CollectingEventSink(), environ={}
+    )
+    initializing = asyncio.create_task(app.initialize())
+    try:
+        await asyncio.wait_for(first_read.wait(), timeout=5)
+        revoked = await _manage_trust(home, workspace, identity.key)
+        assert revoked["value"]["revoked"]
+        proceed.set()
+        result = await initializing
+        assert (
+            result.error and result.error.code is ProductErrorCode.WORKSPACE_NOT_TRUSTED
+        )
+        branch.assert_not_called()
+    finally:
+        proceed.set()
+        await initializing
+        _unwrap(await app.shutdown())
 
 
 @pytest.mark.asyncio

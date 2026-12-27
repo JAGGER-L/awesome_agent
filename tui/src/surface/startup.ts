@@ -15,7 +15,8 @@ import type { SurfaceStore } from "../state/index.js";
 import { PRODUCT_VERSION } from "../version.js";
 
 interface StartupSurface {
-  readonly store?: Pick<SurfaceStore, "dispatch">;
+  readonly store?: Pick<SurfaceStore, "dispatch"> &
+    Partial<Pick<SurfaceStore, "getState">>;
   request<Method extends MethodName>(
     method: Method,
     params: MethodParams[Method],
@@ -128,10 +129,15 @@ export async function beginStartup(
         "interaction_missing",
       );
     }
+    const pending = surface.store?.getState?.().pending_interaction;
     return {
       kind: "trust_required",
       interactionId: initialized.value.interaction_id,
-      workspacePath: initialized.value.workspace.display_path,
+      workspacePath:
+        pending?.interaction_kind === "workspace_trust" &&
+        pending.interaction_id === initialized.value.interaction_id
+          ? pending.target
+          : initialized.value.workspace.display_path,
     };
   }
 

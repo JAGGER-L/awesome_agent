@@ -60,6 +60,7 @@ The current request methods are:
 | Method | Purpose |
 | --- | --- |
 | `initialize` | negotiate identity and perform startup/bootstrap |
+| `workspace.trust` | inspect or revoke persisted trust for the current directory before initialization |
 | `skill.list` | list valid installed User Skill packages before initialization |
 | `skill.install` | validate and install or replace one local User Skill package before initialization |
 | `skill.remove` | remove one installed User Skill package before initialization |
@@ -153,14 +154,20 @@ Before dispatch, the Host maps the method to the closed
 only translates a rejection to the wire; it does not maintain another phase
 enum or inspect serialized request/result payloads to advance readiness.
 
-The three private `skill.*` methods are the only ordinary-looking methods
-available at plain `UNINITIALIZED`. They share one Application-owned
+`workspace.trust` and the three private `skill.*` methods run only at
+`UNINITIALIZED`. They share one Application-owned
 pre-initialize guard, are mutually exclusive with one another and with
 `initialize`, and never initialize Application themselves. After one completes,
 a private client may initialize the same Core and discovery observes the changed
 User package tree. The official `awesome skills` CLI instead performs one
 request and closes Core. Neither path hot-updates an already initialized
 Session's immutable catalog.
+
+The trust CLI checks the current path without loading project inputs or
+running migrations. Revocation requires the current key and holds shared
+state plus exclusive path and entity leases through the write. Startup
+checks saved trust again under those leases before activating project inputs.
+The CLI closes its private process after the request.
 
 Before `READY`, all other ordinary requests receive a stable
 server-not-initialized or server-not-ready error. Once initialization starts,

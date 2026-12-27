@@ -6,6 +6,9 @@
 
 启动 `awesome` 时所在的目录就是 Workspace。Core 将其解析为规范路径，并记录文件系统身份。信任与该规范 Workspace 关联；同时，实时 Session 还持有基于路径和身份的 lease，防止两个 Awesome 进程通过不同别名同时恢复或修改同一个项目。
 
+即使替换目录中的项目，信任仍按路径保留。打开替换后的项目之前，先运行 `awesome trust status`
+核对，再使用显示的撤回命令。详见 [CLI 参考](../reference/cli.zh-CN.md)。
+
 只有先完成信任，才会启用项目控制的输入。持久信任键与实时身份/lease 检查有意彼此分离：
 
 ```text

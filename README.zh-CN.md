@@ -74,6 +74,9 @@ awesome
 并愿意让 Awesome 读取和操作其中内容时才选择 Yes。Awesome 默认使用 Request
 approval 模式；可通过 `/permissions` 查看或切换当前 Thread 的权限模式。
 
+信任会按规范目录路径跨会话保存，使用 `--trust-workspace` 授权也一样。
+在该目录运行 `awesome trust status` 可核对路径并取得对应的撤权命令。
+
 信任后，Awesome 会把根目录中普通的 `AGENTS.md` 读取一次，作为本次会话的项目
 指令快照。使用链接、非 UTF-8、二进制、读取时变化或超限的文件会被整份忽略，
 并在 Welcome、状态栏和 `/doctor` 中持续显示警告。

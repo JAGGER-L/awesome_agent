@@ -42,6 +42,7 @@ from awesome_agent.application.contracts import (
     ThreadListResult,
     ThreadReadResult,
     WorkspacePresentation,
+    WorkspaceTrustResult,
 )
 from awesome_agent.application.web_commands import TAVILY_DISCLOSURE
 from awesome_agent.config import (
@@ -114,6 +115,7 @@ CAPABILITIES = ("threads", "turns", "commands", "web", "citations")
 
 METHODS = (
     "initialize",
+    "workspace.trust",
     "skill.list",
     "skill.install",
     "skill.remove",
@@ -345,6 +347,32 @@ def _valid_methods() -> dict[str, object]:
                     interaction_id="interaction_state_reset",
                     workspace=WorkspacePresentation(display_path="C:\\workspace"),
                     capabilities=CAPABILITIES,
+                )
+            ),
+        ),
+        (
+            "workspace.trust.status",
+            "workspace.trust",
+            {"action": "status"},
+            _success(
+                WorkspaceTrustResult(
+                    workspace_key="ws_" + "a" * 32,
+                    canonical_path="C:\\workspace",
+                    trusted=True,
+                    revoked=False,
+                )
+            ),
+        ),
+        (
+            "workspace.trust.revoke",
+            "workspace.trust",
+            {"action": "revoke", "workspace_key": "ws_" + "a" * 32},
+            _success(
+                WorkspaceTrustResult(
+                    workspace_key="ws_" + "a" * 32,
+                    canonical_path="C:\\workspace",
+                    trusted=False,
+                    revoked=True,
                 )
             ),
         ),
@@ -649,6 +677,18 @@ def _invalid_methods() -> dict[str, object]:
                 "name": "application.get_state.extra",
                 "method": "application.getState",
                 "params": {"extra": True},
+                "expected": {"kind": "jsonrpc_error", "code": -32602},
+            },
+            {
+                "name": "workspace.trust.revoke.unconfirmed",
+                "method": "workspace.trust",
+                "params": {"action": "revoke"},
+                "expected": {"kind": "jsonrpc_error", "code": -32602},
+            },
+            {
+                "name": "workspace.trust.status.unexpected_key",
+                "method": "workspace.trust",
+                "params": {"action": "status", "workspace_key": None},
                 "expected": {"kind": "jsonrpc_error", "code": -32602},
             },
             {

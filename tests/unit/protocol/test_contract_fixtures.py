@@ -42,6 +42,8 @@ from awesome_agent.application.contracts import (
     ThreadReadQuery,
     ThreadReadResult,
     ThreadSearchQuery,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
 )
 from awesome_agent.application.middleware import ApplicationOperation
 from awesome_agent.core.events import EventEnvelope, EventType
@@ -69,6 +71,7 @@ def test_manifest_freezes_complete_protocol_inventory_and_hashes() -> None:
     )
     assert set(manifest["methods"]) == {
         "initialize",
+        "workspace.trust",
         "skill.list",
         "skill.install",
         "skill.remove",
@@ -124,6 +127,12 @@ class _FixtureFacade:
 
     async def get_state(self) -> ApplicationResult[ApplicationState]:
         return ApplicationResult[ApplicationState].model_validate(self._result)
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]:
+        del request
+        return ApplicationResult[WorkspaceTrustResult].model_validate(self._result)
 
     async def list_skills(self) -> ApplicationResult[SkillListResult]:
         return ApplicationResult[SkillListResult].model_validate(self._result)

@@ -61,13 +61,14 @@
     "commands.json": "99319cc39fcac8f30fbb7d9e34744293713c5d0a33687441b242ecf4788ce8e8",
     "events.invalid.json": "c9fbbc2be594f30d3a4a80ff077ef6a2e6efcf1aaa2250bc77a01530fad32eb3",
     "events.valid.json": "0b34cb2fe2c1a75019c9e47f06c63a2a9444e58559055ebef190a5732340981f",
-    "methods.invalid.json": "02c80bd91eb509ed59b16fbc34b05c2779d9300b44583036c0e8d38103e4f193",
-    "methods.valid.json": "bf99a37e4ff7a7c36f66d0d056705c20db51bf1d6482901782d6ee0726d31a24",
+    "methods.invalid.json": "0bd25f679302692df3c999b595c9f94d200406a22946d3db0fc277b5a820310c",
+    "methods.valid.json": "79abebb2c1a83aaa384881808ec5c8e0ca6060ed4b9c6943877cf49096c56106",
     "results.failures.json": "39bab801b9896e10cf71a036312f71ebc7a2484456aa4612557efd9deb3355af"
   },
   "fixture_version": 1,
   "methods": [
     "initialize",
+    "workspace.trust",
     "skill.list",
     "skill.install",
     "skill.remove",

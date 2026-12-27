@@ -29,6 +29,7 @@ from awesome_agent.application.contracts import (
     ThreadListQuery,
     ThreadReadQuery,
     ThreadSearchQuery,
+    WorkspaceTrustRequest,
 )
 from awesome_agent.application.facade import ApplicationFacade
 from awesome_agent.application.interactions import InteractionDecision
@@ -167,6 +168,7 @@ class JsonRpcDispatcher:
         self._method_completed = method_completed
         self._methods: dict[str, MethodHandler] = {
             "initialize": self._initialize,
+            "workspace.trust": self._workspace_trust,
             "skill.list": self._list_skills,
             "skill.install": self._install_skill,
             "skill.remove": self._remove_skill,
@@ -261,6 +263,10 @@ class JsonRpcDispatcher:
     async def _get_state(self, params: Mapping[str, object]) -> object:
         _EmptyParams.model_validate(params)
         return await self._facade.get_state()
+
+    async def _workspace_trust(self, params: Mapping[str, object]) -> object:
+        request = WorkspaceTrustRequest.model_validate(params)
+        return await self._facade.workspace_trust(request)
 
     async def _list_skills(self, params: Mapping[str, object]) -> object:
         _EmptyParams.model_validate(params)
