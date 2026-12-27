@@ -55,6 +55,11 @@ Application 的职责被有意拆分到聚焦的模块中：
 `composition.py` 可能较大，因为它负责装配和启动顺序。它不能成为命令语义、图路由、
 任意结果构造或展示格式化的容器。
 
+`ConversationCommandService` 负责 `/search` 的参数解析与选择。列出匹配项是只读操作。
+选择结果时，分派器持有独占租约，命令服务按准确的 Thread ID 重新核验查询和工作区，
+通过与 `/resume` 相同的原子切换流程选中会话。切换前取消会保留当前选择。
+分页请求 `thread.search` 仍是独立的只读入口。
+
 ### Bootstrap phase 所有权
 
 `LocalApplication` 持有一个具体的 `ApplicationBootstrap`；Protocol 或 UI 组件都不能改变

@@ -30,8 +30,8 @@
     {
       "english_source": "docs/architecture/application-and-agent.md",
       "chinese_source": "docs/architecture/application-and-agent.zh-CN.md",
-      "english_sha256": "7ba8307d194bdc5a8472c1dff6d5353ac661cd4e4c0081958b3f17a34ea0181d",
-      "chinese_sha256": "4d8a969c76beb7ecd0d9fd4b4f224b8ff7d3d2390c2d192274c105ffb71b89d9"
+      "english_sha256": "513950b94324dedd139d8305e1248f59407c33a642411b9d5a11cf5c00361fbe",
+      "chinese_sha256": "c3def32f4f0c4d2a5f9cf44492a1e5b5d4acc42f231e4ce48f9cf8fd661c47b5"
     },
     {
       "english_source": "docs/architecture/context-model-and-extensions.md",

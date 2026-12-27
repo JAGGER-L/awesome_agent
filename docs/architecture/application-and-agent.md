@@ -59,6 +59,13 @@ Application responsibilities are deliberately split into focused modules:
 must not become a home for command semantics, graph routes, arbitrary result
 construction, or presentation formatting.
 
+`ConversationCommandService` owns `/search` parsing and selection. Listing
+matches is an observation. Selecting one requires the dispatcher's exclusive
+lease, rechecks the query and Workspace against that exact Thread ID and
+uses the same atomic transition as `/resume`. Cancellation before the
+transition preserves the current selection. The paginated `thread.search`
+request remains a separate, read-only surface.
+
 ### Bootstrap phase ownership
 
 `LocalApplication` owns one concrete `ApplicationBootstrap`; no Protocol or UI

@@ -29,7 +29,12 @@ from awesome_agent.application.command_results import (
     ThreadTransitionCommandPayload,
     ToolCatalogCommandPayload,
 )
-from awesome_agent.application.commands import CommandIntent, CommandName
+from awesome_agent.application.commands import (
+    COMMAND_OWNERS,
+    CommandIntent,
+    CommandName,
+    CommandOwner,
+)
 from awesome_agent.application.composition import compose_local_application
 from awesome_agent.application.context import ApplicationContextService
 from awesome_agent.application.contracts import (
@@ -320,6 +325,43 @@ async def _wait_for_idle(application: LocalApplication) -> None:
 
 
 @pytest.mark.asyncio
+async def test_every_core_command_reaches_the_runtime_dispatcher_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = await compose_local_application(
+        home=tmp_path / "home",
+        workspace=workspace,
+        event_sink=CollectingEventSink(),
+        environ={},
+    )
+    try:
+        initialized = _unwrap(await application.initialize())
+        assert initialized.interaction_id is not None
+        _unwrap(
+            await application.respond_interaction(initialized.interaction_id, "trust")
+        )
+        dispatcher = cast(Any, application)._backend._runtime.command_dispatcher
+        core = {
+            name
+            for name, owner in COMMAND_OWNERS.items()
+            if owner is CommandOwner.APPLICATION
+        }
+        assert set(dispatcher.registered_names) == core
+        routed = CommandError(code="fixture", message="Dispatched.")
+        dispatch = AsyncMock(return_value=routed)
+        monkeypatch.setattr(dispatcher, "dispatch", dispatch)
+        for name in core:
+            intent = CommandIntent(name=name)
+            assert _unwrap(await application.execute_command(intent)) == routed
+            dispatch.assert_awaited_once_with(intent)
+            dispatch.reset_mock()
+    finally:
+        await application.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_thread_search_selection_revalidates_before_resume_and_export(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -382,6 +424,9 @@ async def test_thread_search_selection_revalidates_before_resume_and_export(
     backend = cast(Any, application)._backend
     runtime = backend._runtime
     assert runtime is not None
+    foreign = await runtime.conversation.create_thread(
+        "foreign_workspace", "Needle thread"
+    )
     original_search = runtime.conversation.search_thread_page
     template = direct_search.threads[0]
 
@@ -445,6 +490,52 @@ async def test_thread_search_selection_revalidates_before_resume_and_export(
 
     _unwrap(await application.cancel_operation(accepted.operation_id))
     await _wait_for_idle(application)
+    foreign_attempt = _unwrap(
+        await application.execute_command(
+            CommandIntent(name=CommandName.SEARCH, arguments=("needle", foreign.id))
+        )
+    )
+    assert isinstance(foreign_attempt, CommandError)
+    assert foreign_attempt.code == "thread_not_found"
+    assert _unwrap(await application.get_state()).current_thread_id == second_id
+    with monkeypatch.context() as scoped:
+        scoped.setattr(runtime.conversation, "thread_matches_search", exhausted_search)
+        capped_selection = _unwrap(
+            await application.execute_command(
+                CommandIntent(name=CommandName.SEARCH, arguments=("needle", first_id))
+            )
+        )
+        assert isinstance(capped_selection, CommandError)
+        assert capped_selection.code == "result_too_large"
+        assert _unwrap(await application.get_state()).current_thread_id == second_id
+    with monkeypatch.context() as scoped:
+        entered = asyncio.Event()
+
+        async def delayed_selection(*args: object, **kwargs: object) -> bool:
+            entered.set()
+            await asyncio.Event().wait()
+            return True
+
+        scoped.setattr(runtime.conversation, "thread_matches_search", delayed_selection)
+        selecting = asyncio.create_task(
+            application.execute_command(
+                CommandIntent(name=CommandName.SEARCH, arguments=("needle", first_id))
+            )
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            conflicting = _unwrap(
+                await application.execute_command(CommandIntent(name=CommandName.NEW))
+            )
+            assert (
+                isinstance(conflicting, CommandError)
+                and conflicting.code == "operation_busy"
+            )
+        finally:
+            selecting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await selecting
+        assert _unwrap(await application.get_state()).current_thread_id == second_id
     resumed = _unwrap(
         await application.execute_command(
             CommandIntent(

@@ -28,11 +28,8 @@ from awesome_agent.application.change_commands import ChangeCommandService
 from awesome_agent.application.change_evidence import ChangeEvidence
 from awesome_agent.application.change_scope import ChangeScope
 from awesome_agent.application.command_results import (
-    CommandOption,
     CommandOutcome,
-    CommandSelection,
     error,
-    interaction,
 )
 from awesome_agent.application.commands import CommandIntent, CommandName
 from awesome_agent.application.context import ApplicationContextService
@@ -2951,7 +2948,7 @@ class _LocalApplicationBackend:
                     CommandName.RETRY: unavailable_budget
                     if context_budget_diagnostic
                     else commands.retry,
-                    CommandName.SEARCH: self._search_command,
+                    CommandName.SEARCH: commands.search,
                     CommandName.EXPORT: thread_export.export,
                     CommandName.CONTEXT: self._context_command,
                     CommandName.COMPACT: unavailable_budget
@@ -3337,76 +3334,6 @@ class _LocalApplicationBackend:
             ).model
         except ValueError:
             return None
-
-    async def _search_command(self, intent: CommandIntent) -> CommandOutcome:
-        if len(intent.arguments) not in {1, 2}:
-            return error(
-                "invalid_arguments",
-                'Usage: /search "<query>" [thread_id]',
-            )
-        query = intent.arguments[0].strip()
-        if not 1 <= len(query) <= 200:
-            return error(
-                "invalid_arguments",
-                "Search query must be 1 to 200 characters; quote multi-word queries.",
-            )
-        runtime = self._require_runtime()
-        if len(intent.arguments) == 1:
-            try:
-                page = await runtime.conversation.search_thread_page(
-                    self._workspace.key,
-                    query=query,
-                    cursor=None,
-                    limit=50,
-                )
-            except ThreadSearchLimitExceeded:
-                return error(
-                    "result_too_large",
-                    "Thread search exceeded its scan limit; refine the query.",
-                )
-            if not page.threads:
-                return error("thread_not_found", "No matching Threads were found.")
-            return interaction(
-                CommandSelection(
-                    prompt=(
-                        "Showing the 50 most recent matches; refine the query "
-                        "for older results."
-                        if page.has_more
-                        else "Select a matching Thread to resume."
-                    ),
-                    options=tuple(
-                        CommandOption(
-                            value=thread.id,
-                            label=thread.title,
-                            description=thread.id,
-                            selected=thread.id == runtime.commands.current_thread_id,
-                        )
-                        for thread in page.threads
-                    ),
-                )
-            )
-        thread_id = intent.arguments[1]
-        if not 1 <= len(thread_id) <= 128:
-            return error(
-                "invalid_arguments",
-                "Thread ID must be 1 to 128 characters.",
-            )
-        try:
-            matches = await runtime.conversation.thread_matches_search(
-                self._workspace.key,
-                query=query,
-                thread_id=thread_id,
-            )
-        except ThreadSearchLimitExceeded:
-            return error(
-                "result_too_large",
-                "Thread search exceeded its scan limit; refine the query.",
-            )
-        if not matches:
-            return error("thread_not_found", "Selected Thread no longer matches.")
-        return await runtime.commands.resume(
-            CommandIntent(name=CommandName.RESUME, arguments=(thread_id,))
-        )
 
     async def _context_command(self, intent: CommandIntent) -> CommandOutcome:
         runtime = self._require_runtime()
