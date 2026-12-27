@@ -2,7 +2,7 @@ import { Box, Text } from "ink";
 
 import type { ChangeDelta } from "../../transcript/model.js";
 import { visibleControls } from "../../layout/literal.js";
-import { terminalDisplayWidth } from "../../layout/width.js";
+import { padColumns, terminalDisplayWidth } from "../../layout/width.js";
 import { ExpandableDetails } from "../results/index.js";
 import { useTheme } from "../theme.js";
 
@@ -64,7 +64,7 @@ export function ChangeSummary({
           <Box key={key}>
             <Text color={theme.muted}>
               {"  "}
-              {padPath(path, pathWidth)} {"  "}
+              {padColumns(path, pathWidth)} {"  "}
             </Text>
             <ChangeDetail change={change} />
           </Box>
@@ -120,8 +120,4 @@ function ChangeDetail({ change }: { readonly change: ChangeDelta }) {
 function countLabel(count: number, singular: string): string | undefined {
   if (count === 0) return undefined;
   return `${count} ${singular}${count === 1 ? "" : "s"}`;
-}
-
-function padPath(path: string, width: number): string {
-  return path + " ".repeat(Math.max(0, width - terminalDisplayWidth(path)));
 }

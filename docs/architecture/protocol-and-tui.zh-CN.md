@@ -317,6 +317,11 @@ grapheme-aware logical cursor
   -> ancestor useCursor physical terminal position
 ```
 
+输入框、Markdown 表格与对齐的结果行按同一规则计算字素占用的终端列数。
+制表符显示为四个空格，保留原始草稿。表格按自然列宽排列。空间不足时，改为按字段换行，
+保留长路径末尾。下一字素换到新行时，其前方的光标也移到新行第零列。
+终端字体和模糊宽度设置仍可能影响实际显示。
+
 `TerminalSurfaceLayout` 持有 `useCursor`。每次 active Composer commit 时，后代的
 insertion effect 都会在 host mutation 之后重新计算当前 Ink Yoga layout，并在祖先的 cursor
 effect 运行前发布该位置。因此，流式内容与光标来自同一份 layout；缓存的 `useBoxMetrics`

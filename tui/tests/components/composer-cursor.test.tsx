@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { graphemes } from "../../src/composer/graphemes.js";
-import { displayWidth } from "../../src/composer/viewport.js";
+import { displayWidth } from "../../src/layout/width.js";
 import { resolveComposerCursorPosition } from "../../src/components/use-composer-cursor.js";
 
 const measured = {

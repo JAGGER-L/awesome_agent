@@ -375,6 +375,13 @@ grapheme-aware logical cursor
   -> ancestor useCursor physical terminal position
 ```
 
+Composer, Markdown tables and aligned results use the same grapheme cell
+widths. Displayed tabs expand to four spaces without editing the draft.
+Tables use natural column sizes. Narrow tables switch to wrapped label/value
+lines without dropping the ends of paths. The cursor moves to column zero
+when the next grapheme starts a new visual row. Terminal fonts and ambiguous
+width settings can still affect physical rendering.
+
 `TerminalSurfaceLayout` owns `useCursor`. On every commit with an active
 Composer, the descendant insertion effect recomputes the current Ink Yoga
 layout after host mutations and publishes that position before the ancestor

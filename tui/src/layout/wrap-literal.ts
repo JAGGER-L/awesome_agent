@@ -1,5 +1,5 @@
 import { graphemes } from "../composer/graphemes.js";
-import { displayWidth } from "../composer/viewport.js";
+import { displayWidth } from "./width.js";
 
 // Accept only literal, already escaped lines. Preserve empty lines and spaces.
 export function wrapLiteral(field: string, width: number): string[] {

@@ -1,7 +1,7 @@
 import { Box, Text } from "ink";
 
 import type { PresentationRow } from "../../commands/presenters.js";
-import { terminalDisplayWidth } from "../../layout/width.js";
+import { expandTabs, terminalDisplayWidth } from "../../layout/width.js";
 import { useTheme } from "../theme.js";
 
 export function AlignedRows({
@@ -20,7 +20,12 @@ export function AlignedRows({
   const occurrences = new Map<string, number>();
   return (
     <Box flexDirection="column">
-      {rows.map((row) => {
+      {rows.map((item) => {
+        const row = {
+          ...item,
+          label: expandTabs(item.label),
+          value: expandTabs(item.value),
+        };
         const identity = `${row.label}\u0000${row.value}`;
         const occurrence = occurrences.get(identity) ?? 0;
         occurrences.set(identity, occurrence + 1);
@@ -28,10 +33,8 @@ export function AlignedRows({
         const gap = 3;
         const valueColumn = labelWidth + gap;
         const wraps =
-          terminalDisplayWidth(row.label) +
-            terminalDisplayWidth(row.value) +
-            gap >
-          availableWidth;
+          terminalDisplayWidth(row.label) > labelWidth ||
+          valueColumn + terminalDisplayWidth(row.value) > availableWidth;
         const valueColor =
           row.status === "success"
             ? theme.success
