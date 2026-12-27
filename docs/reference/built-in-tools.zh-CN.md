@@ -331,6 +331,11 @@ once 或当前 Thread allow。审批完成后，任一工具才会消耗同一�
 `/web off`，以及退出时都会清除 Thread grant。两个工具都是 `non_replayable`，因此不确定
 崩溃后的 recovery 默认 Abort。
 
+每次获准的搜索或抓取都会先在本地 Turn 预留一次额度，再调用提供商。拒绝不消耗额度。
+预留后中断时，即使请求未抵达服务也可能消耗一次。恢复时保留已预留额度，显式 Retry
+仍需新的额度并按正常权限检查。计数仅代表本地预留。旧版本未完成的 Turn 只能依据已保存
+的计数，无法确认未记录的请求是否已发送。有疑问时请选择 Abort。
+
 每条 Search result 和 Fetch response 都会获得稳定的 Turn-local source ID（`S1`、`S2`……），
 并按 URL 去重。模型使用 `[[S1]]` 引用。未知 ID 只显示为文本而不生成链接，并产生 warning。
 Web 返回来源但最终回答没有使用任何来源时，finalization 会附加有界 Sources 区域并发出

@@ -213,7 +213,12 @@ The graph operates on `AgentState`, a strict checkpoint contract containing:
 `tool_results` stores each complete serialized `ToolResult`, including its
 tuple of minimal Core `Citation` values. After each result, Agent derives the
 ordered Turn snapshot in `AgentState.citations`; both that snapshot and the
-`web_requests` counter survive checkpoint recovery. Finalization validates
+`web_requests` counter survive checkpoint recovery. The Application commits
+an increasing Web count in the in-progress Turn's SQLite usage after approval
+and before provider dispatch. The transaction verifies workspace, Thread, Turn,
+status and frozen budget. A stale count cannot claim the same unit twice.
+Recovery and every terminal outcome retain the higher of checkpoint usage and
+durable reservations. No query or URL is added to the counter. Finalization validates
 `[[S1]]` markers, Conversation persists the same sources with the assistant
 entry, and Protocol v5 projects them to the TUI and headless surfaces.
 

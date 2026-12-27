@@ -3,18 +3,25 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import json
 import sqlite3
 import stat
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import empty_checkpoint
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.runtime import Runtime
 
-from awesome_agent.agent import AgentState, new_agent_state
+from awesome_agent.agent import AgentRuntimeContext, AgentState, new_agent_state
+from awesome_agent.agent.nodes import execute_one_tool
 from awesome_agent.application import composition
 from awesome_agent.application.command_results import (
     DiffCommandPayload,
@@ -23,7 +30,7 @@ from awesome_agent.application.command_results import (
 from awesome_agent.application.commands import CommandIntent, CommandName
 from awesome_agent.application.contracts import ProductErrorCode, ThreadReadQuery
 from awesome_agent.application.facade import LocalApplication
-from awesome_agent.config import TurnConfig
+from awesome_agent.config import TurnConfig, UserConfigWriter
 from awesome_agent.context import calculate_context_budget, estimate_messages
 from awesome_agent.conversation import ConversationService, Turn, TurnStatus
 from awesome_agent.core.changes import ChangeJournal, FileChangeKind, FileNodeType
@@ -37,10 +44,13 @@ from awesome_agent.core.events import (
 )
 from awesome_agent.core.tools import (
     ToolActivityDraft,
+    ToolErrorCode,
     ToolExecutionOrigin,
+    ToolRequest,
     ToolResult,
     ToolStatus,
 )
+from awesome_agent.core.tools.permissions import ToolApprovalDecision
 from awesome_agent.core.workspace import WorkspaceTrustService, resolve_workspace
 from awesome_agent.modeling import (
     AssistantMessage,
@@ -49,6 +59,7 @@ from awesome_agent.modeling import (
     ToolResultMessage,
     UserMessage,
 )
+from awesome_agent.paths import AwesomePaths
 from awesome_agent.protocol.jsonrpc import JsonRpcDispatcher
 from awesome_agent.storage import ApplicationSQLite
 from awesome_agent.storage.changes import FileChangeBlobStore, SQLiteChangeSetStore
@@ -56,6 +67,12 @@ from awesome_agent.storage.checkpoints import sqlite_checkpoint_saver
 from awesome_agent.storage.conversations import SQLiteConversationRepositories
 from awesome_agent.storage.trust import SQLiteWorkspaceTrustStore
 from awesome_agent.version import PRODUCT_VERSION
+from awesome_agent.web import (
+    WebFetchRequest,
+    WebFetchResponse,
+    WebSearchRequest,
+    WebSearchResponse,
+)
 
 
 class CompletingRecoveryGraph:
@@ -307,6 +324,7 @@ async def _store_checkpoint(
     *,
     name: str,
     tool_name: str | None = None,
+    arguments_json: str = "{}",
 ) -> tuple[Turn, AgentState]:
     thread = await backend._conversation.create_thread(
         backend._workspace.key,
@@ -335,7 +353,7 @@ async def _store_checkpoint(
         call = ToolCall(
             call_id=f"call_{name}",
             name=tool_name,
-            arguments_json="{}",
+            arguments_json=arguments_json,
         )
         assistant = AssistantMessage(tool_calls=(call,))
         state["pending_tool_calls"] = [call.model_dump(mode="json")]
@@ -506,6 +524,250 @@ async def _seed_recovery_application(
         states[turn.id] = state
     assert (await first.shutdown()).ok is True
     return home, workspace, turns, states
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["web_search", "web_fetch"])
+@pytest.mark.parametrize(
+    ("limit", "phase", "decision"),
+    [
+        (0, "before", "retry"),
+        (1, "before", "retry"),
+        (1, "deny", "abort"),
+        (1, "reserved", "retry"),
+        (1, "sent", "retry"),
+        (1, "returned", "retry"),
+        (1, "sent", "abort"),
+        (8, "returned", "retry"),
+        (8, "sent", "retry"),
+        (8, "reserved", "retry"),
+        (8, "before", "retry"),
+    ],
+)
+async def test_web_reservation_survives_lagging_checkpoint_and_two_restarts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    limit: int,
+    phase: str,
+    decision: str,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    paths = AwesomePaths.from_home(home)
+    UserConfigWriter(paths.config_file).update(
+        lambda current: current.model_copy(
+            update={
+                "web": current.web.model_copy(update={"enabled": True}),
+                "budgets": current.budgets.model_copy(update={"web_requests": limit}),
+            }
+        )
+    )
+    database = ApplicationSQLite(paths.application_db)
+    await database.initialize()
+    try:
+        await WorkspaceTrustService(SQLiteWorkspaceTrustStore(database)).accept(
+            resolve_workspace(workspace)
+        )
+    finally:
+        await database.aclose()
+
+    sends: list[str] = []
+    boundary = "normal"
+
+    class FakeWeb:
+        def send(self, tool: str) -> None:
+            if boundary == "reserved":
+                raise asyncio.CancelledError
+            sends.append(tool)
+            if boundary == "sent":
+                raise asyncio.CancelledError
+
+        async def search(self, request: WebSearchRequest) -> WebSearchResponse:
+            self.send("web_search")
+            return WebSearchResponse(results=())
+
+        async def fetch(self, request: WebFetchRequest) -> WebFetchResponse:
+            self.send("web_fetch")
+            return WebFetchResponse(url=request.url, content="body")
+
+    @asynccontextmanager
+    async def web_resources(*args: object, **kwargs: object) -> AsyncIterator[FakeWeb]:
+        yield FakeWeb()
+
+    monkeypatch.setattr(composition, "managed_tavily_web_client", web_resources)
+    environ = {"TAVILY_API_KEY": "test-tavily-key", "DEEPSEEK_API_KEY": "test-key"}
+    first = await composition.compose_local_application(
+        home=home,
+        workspace=workspace,
+        event_sink=CollectingEventSink(),
+        environ=environ,
+        gateway_factory=lambda *_: cast(Any, object()),
+    )
+
+    def args(tool: str) -> dict[str, Any]:
+        return (
+            {"query": "search terms"}
+            if tool == "web_search"
+            else {"url": "https://example.com/article"}
+        )
+
+    prime = max(0, limit - 1)
+    try:
+        assert (await first.initialize()).ok
+        backend = cast(composition._LocalApplicationBackend, first._backend)
+        turn, state = await _store_checkpoint(
+            backend, name="web", tool_name=name, arguments_json=json.dumps(args(name))
+        )
+        assert turn.budgets.web_requests == limit
+        assert backend._runtime is not None
+        runtime = await backend._runtime.turns._runtime_context_factory(
+            turn, "operation_attempt", AsyncMock()
+        )
+        working = copy.deepcopy(state)
+
+        async def attempt(tool: str, call_id: str, *, allow: bool = True) -> ToolResult:
+            request = ToolRequest(call_id=call_id, tool_name=tool, arguments=args(tool))
+            context = await runtime.tool_context_factory(working, request)
+            approved = (
+                ToolApprovalDecision.ALLOW_ONCE if allow else ToolApprovalDecision.DENY
+            )
+            context = replace(
+                context, approval_resolver=AsyncMock(return_value=approved)
+            )
+            result = await runtime.executor.execute(request, context=context)
+            working["web_requests"] = context.capability_quotas.used("network.read")
+            return result
+
+        for i in range(prime):
+            prior = await attempt(
+                "web_search" if i % 2 else "web_fetch", f"call_prior_{i}"
+            )
+            assert prior.status is ToolStatus.SUCCESS
+        boundary = phase
+        if phase in {"sent", "reserved"}:
+            with pytest.raises(asyncio.CancelledError):
+                await attempt(name, "call_web")
+        elif phase == "returned":
+            assert (await attempt(name, "call_web")).status is ToolStatus.SUCCESS
+        elif phase == "deny":
+            denied = await attempt(name, "call_web", allow=False)
+            assert denied.error and denied.error.code is ToolErrorCode.PERMISSION_DENIED
+    finally:
+        await first.shutdown()
+
+    class RetryGraph(CompletingRecoveryGraph):
+        async def ainvoke(
+            self, state: AgentState | None, config: dict[str, Any], *, context: object
+        ) -> AgentState:
+            step = await execute_one_tool(
+                self._states[turn.id],
+                Runtime(context=cast(AgentRuntimeContext, context)),
+            )
+            result = ToolResult.model_validate(step["tool_results"][-1])
+            if reserved == limit:
+                assert (
+                    result.error
+                    and result.error.code is ToolErrorCode.WEB_REQUEST_BUDGET_EXHAUSTED
+                )
+            else:
+                assert result.status is ToolStatus.SUCCESS
+            final = await super().ainvoke(state, config, context=context)
+            final["web_requests"] = step["web_requests"]
+            return final
+
+    boundary = "normal"
+    graph = RetryGraph({turn.id: state})
+    initial_sends = prime + int(phase in {"sent", "returned"})
+    reserved = prime + int(phase in {"reserved", "sent", "returned"})
+
+    class RecoverySink(CollectingEventSink):
+        def __init__(self) -> None:
+            super().__init__()
+            self.approvals: asyncio.Queue[str] = asyncio.Queue()
+
+        async def emit(self, event: Any) -> None:
+            await super().emit(event)
+            if (
+                isinstance(event.payload, InteractionRequiredPayload)
+                and event.payload.interaction_kind == "tool_approval"
+            ):
+                self.approvals.put_nowait(event.payload.interaction_id)
+
+    for index in range(2):
+        sink = RecoverySink()
+        application, backend, dispatcher = await _restart_with_graph(
+            home,
+            workspace,
+            graph,
+            sink,
+            monkeypatch,
+            environ=environ,
+        )
+        try:
+            [required] = _recovery_events(sink)
+            assert required.payload.choices[0].decision == "abort"
+            assert "Reserved units" in required.payload.prompt
+            assert len(sends) == initial_sends and graph.calls == []
+            [persisted] = (
+                await backend._conversation.read_thread(turn.thread_id)
+            ).turns
+            assert persisted.usage.web_requests == reserved
+            if index == 0:
+                continue
+            resolved = _success_value(
+                await dispatcher.dispatch(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "interaction.respond",
+                        "params": {
+                            "interaction_id": required.payload.interaction_id,
+                            "decision": decision,
+                        },
+                    }
+                )
+            )
+            assert resolved["accepted"]
+            if decision == "retry":
+                operation_id = next(
+                    event.operation_id
+                    for event in sink.events
+                    if event.event_type is EventType.OPERATION_STARTED
+                )
+                assert operation_id is not None and backend._runtime is not None
+                if reserved < limit:
+                    approval = await asyncio.wait_for(sink.approvals.get(), 5)
+                    assert len(sends) == initial_sends
+                    accepted = _success_value(
+                        await dispatcher.dispatch(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 3,
+                                "method": "interaction.respond",
+                                "params": {
+                                    "interaction_id": approval,
+                                    "decision": "allow_once",
+                                },
+                            }
+                        )
+                    )
+                    assert accepted["accepted"]
+                await asyncio.wait_for(backend._runtime.turns.wait(operation_id), 5)
+                assert sink.approvals.empty()
+                assert graph.calls == [turn.id]
+            [finalized] = (
+                await backend._conversation.read_thread(turn.thread_id)
+            ).turns
+            extra = int(decision == "retry" and reserved < limit)
+            assert len(sends) == initial_sends + extra <= limit
+            assert finalized.usage.web_requests == reserved + extra
+            assert finalized.status is (
+                TurnStatus.COMPLETED if decision == "retry" else TurnStatus.FAILED
+            )
+        finally:
+            await application.shutdown()
 
 
 async def _interrupt_change(
@@ -772,13 +1034,15 @@ async def _restart_with_graph(
     graph: CompletingRecoveryGraph,
     sink: CollectingEventSink,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    environ: dict[str, str] | None = None,
 ) -> tuple[LocalApplication, composition._LocalApplicationBackend, JsonRpcDispatcher]:
     monkeypatch.setattr(composition, "compile_agent_graph", lambda saver: graph)
     application = await composition.compose_local_application(
         home=home,
         workspace=workspace,
         event_sink=sink,
-        environ={"DEEPSEEK_API_KEY": "test-key"},
+        environ=environ or {"DEEPSEEK_API_KEY": "test-key"},
         gateway_factory=lambda provider, model: cast(Any, object()),
     )
     backend = cast(composition._LocalApplicationBackend, application._backend)

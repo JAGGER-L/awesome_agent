@@ -87,7 +87,7 @@ class FakeExecutor:
         if self._cancel:
             raise asyncio.CancelledError
         if self._consume_network:
-            cast(ToolExecutionContext, context).capability_quotas.consume(
+            await cast(ToolExecutionContext, context).capability_quotas.consume(
                 "network.read"
             )
         if self._results:

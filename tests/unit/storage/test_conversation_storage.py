@@ -14,6 +14,7 @@ import awesome_agent.storage.conversations as conversation_storage_module
 from awesome_agent.config import BudgetConfig
 from awesome_agent.conversation import (
     ConversationConflict,
+    ConversationService,
     Thread,
     ThreadEntry,
     ThreadEntryKind,
@@ -474,6 +475,48 @@ async def test_turn_manifest_and_terminal_writes_are_monotonic_in_worker_order(
     else:
         assert stored.status is TurnStatus.CANCELLED
         assert stored.context_manifest == original.context_manifest
+
+
+@pytest.mark.parametrize("terminal", ["complete", "fail", "cancel"])
+async def test_web_reservations_are_scoped_single_use_and_survive_stale_facts(
+    application_database: ApplicationSQLite, terminal: str
+) -> None:
+    store = SQLiteConversationRepositories(application_database)
+    conversation = ConversationService(store=store)
+    thread = await _create_thread(application_database, _thread())
+    await _append_entry(application_database, _entry("entry_1", sequence=1))
+    turn = await _create_turn(application_database, _turn())
+
+    async def reserve(
+        count: int, *, owner: str = thread.id, workspace: str = thread.workspace_key
+    ) -> bool:
+        return await conversation.reserve_web_request(
+            turn.id, thread_id=owner, workspace_key=workspace, count=count
+        )
+
+    assert not await reserve(1, owner="thread_other")
+    assert not await reserve(1, workspace="other")
+    assert not await reserve(9)
+    assert not await reserve(0)
+    assert sorted(await asyncio.gather(reserve(1), reserve(1))) == [False, True]
+    assert await reserve(3)
+    assert not await reserve(2)
+    stale = turn.model_copy(
+        update={"status": TurnStatus.CANCELLED, "completed_at": _now()}
+    )
+    with pytest.raises(ConversationConflict, match="Web reservation"):
+        await store.update_terminal_turn(stale)
+
+    facts = UsageSummary(model_calls=2, web_requests=1)
+    if terminal == "complete":
+        saved = await conversation.complete_turn(turn.id, "done", facts, "completed")
+    elif terminal == "fail":
+        saved = await conversation.fail_turn(turn.id, "interrupted", usage=facts)
+    else:
+        saved = await conversation.cancel_turn(turn.id, usage=facts)
+    assert saved.usage == UsageSummary(model_calls=2, web_requests=3)
+    assert not await reserve(4)
+    assert await _get_turn(application_database, turn.id) == saved
 
 
 async def test_begin_turn_rolls_back_title_and_entry_when_turn_write_fails(

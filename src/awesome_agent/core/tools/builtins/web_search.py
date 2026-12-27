@@ -74,7 +74,7 @@ def create_web_search_handler(
             max_results=options.max_results,
             blocked_domains=canonical_domains,
         )
-        context.capability_quotas.consume("network.read")
+        await context.capability_quotas.consume("network.read")
         try:
             response = await provider.search(request)
         except WebProviderError as error:

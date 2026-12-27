@@ -251,7 +251,8 @@ Assistant entry metadata contains an ordered `citations` array. Each strict
 source has `id` (`S1...`), bounded single-line `title`, and an absolute HTTPS
 `url`; IDs are contiguous and URLs unique within the Turn. Turn budgets and
 usage also include non-negative `web_requests`, whose configured hard maximum
-is eight.
+is eight. Usage counts local reservations before sending, including units
+whose delivery is uncertain after interruption.
 
 ### Turn and direct acceptance
 

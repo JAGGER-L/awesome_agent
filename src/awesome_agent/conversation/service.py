@@ -333,6 +333,7 @@ class ConversationService:
                 return current
             raise ConversationConflict("Completed Turn finalization differs.")
         require_turn_transition(current.status, TurnStatus.COMPLETED)
+        usage = usage.with_web_reservations(current.usage.web_requests)
         now = self._clock()
         assistant = ThreadEntry(
             id=self._id_factory("entry"),
@@ -358,6 +359,17 @@ class ConversationService:
         )
         completed = Turn.model_validate(completed.model_dump())
         return await self._store.complete_turn(assistant, completed)
+
+    async def reserve_web_request(
+        self, turn_id: str, *, thread_id: str, workspace_key: str, count: int
+    ) -> bool:
+        return await self._store.reserve_web_request(
+            turn_id,
+            thread_id=thread_id,
+            workspace_key=workspace_key,
+            count=count,
+            updated_at=self._clock(),
+        )
 
     async def store_context_manifest(
         self,
@@ -435,6 +447,9 @@ class ConversationService:
                 return current
             raise ConversationConflict("Failed Turn finalization differs.")
         require_turn_transition(current.status, TurnStatus.FAILED)
+        observed_usage = observed_usage.with_web_reservations(
+            current.usage.web_requests
+        )
         now = self._clock()
         failed = current.model_copy(
             update={
@@ -467,6 +482,9 @@ class ConversationService:
                 return current
             raise ConversationConflict("Cancelled Turn finalization differs.")
         require_turn_transition(current.status, TurnStatus.CANCELLED)
+        observed_usage = observed_usage.with_web_reservations(
+            current.usage.web_requests
+        )
         now = self._clock()
         cancelled = current.model_copy(
             update={

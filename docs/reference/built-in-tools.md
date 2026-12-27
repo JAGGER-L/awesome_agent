@@ -378,6 +378,14 @@ Thread switch, runtime rebuild, permission-mode change, `/web revoke`, `/web
 off`, or exit. Both tools are `non_replayable`, so recovery defaults to Abort
 after an uncertain crash.
 
+Each approved Search or Fetch reserves a unit in the local Turn before the
+provider call. A denial consumes nothing. An interruption after reservation
+may therefore use a unit even if no request reached the service. Recovery
+keeps those reservations. Explicit Retry requires another unit and normal
+permission checks. Counts describe local reservations only. For unfinished
+Turns from an older version, the last saved count cannot establish whether
+an unrecorded request was sent. Choose Abort if in doubt.
+
 Each Search result and Fetch response receives a stable Turn-local source ID
 (`S1`, `S2`, ...), deduped by URL. The model cites it as `[[S1]]`. Unknown IDs
 are rendered as text rather than links and produce a warning. If Web returned

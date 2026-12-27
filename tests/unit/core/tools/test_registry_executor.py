@@ -1255,7 +1255,7 @@ async def test_capability_quota_is_checked_before_approval_and_consumed_once(
         nonlocal handler_calls
         assert isinstance(arguments, EchoArguments)
         handler_calls += 1
-        context.capability_quotas.consume(ToolCapability.NETWORK_READ.value)
+        await context.capability_quotas.consume(ToolCapability.NETWORK_READ.value)
         return ToolOutput(content=arguments.text)
 
     async def approve(request: ToolApprovalRequest) -> ToolApprovalDecision:

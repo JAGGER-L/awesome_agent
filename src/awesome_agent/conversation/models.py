@@ -75,6 +75,11 @@ class UsageSummary(BaseModel):
     web_requests: int = Field(default=0, ge=0, le=_MAX_JSON_SAFE_INTEGER)
     active_execution_seconds: float = Field(default=0.0, ge=0.0)
 
+    def with_web_reservations(self, reserved: int) -> UsageSummary:
+        if reserved <= self.web_requests:
+            return self
+        return self.model_copy(update={"web_requests": reserved})
+
     def __add__(self, other: UsageSummary) -> UsageSummary:
         return UsageSummary(
             input_tokens=self.input_tokens + other.input_tokens,

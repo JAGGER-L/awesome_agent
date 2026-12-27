@@ -30,8 +30,8 @@
     {
       "english_source": "docs/architecture/application-and-agent.md",
       "chinese_source": "docs/architecture/application-and-agent.zh-CN.md",
-      "english_sha256": "7f44533100f356f4564b569718122e5e6af020372a515741e2b37c7bf32d3c4f",
-      "chinese_sha256": "cb05f1f036f48fe93d9b0f812d2e17d2ae9b4370c3d4f8613937cea2f8d76fed"
+      "english_sha256": "7ba8307d194bdc5a8472c1dff6d5353ac661cd4e4c0081958b3f17a34ea0181d",
+      "chinese_sha256": "4d8a969c76beb7ecd0d9fd4b4f224b8ff7d3d2390c2d192274c105ffb71b89d9"
     },
     {
       "english_source": "docs/architecture/context-model-and-extensions.md",
@@ -180,8 +180,8 @@
     {
       "english_source": "docs/reference/built-in-tools.md",
       "chinese_source": "docs/reference/built-in-tools.zh-CN.md",
-      "english_sha256": "7618d0ece548393913435c97b7195966d4a1fb791f53ea85e117d00ccb5212f5",
-      "chinese_sha256": "b5bc95e2fdf57222afae3497feeec07f9b558e3fb4dd43d7bb7875c84912a02e"
+      "english_sha256": "4c9dd61fa10b317e6439c19fb7699e8d64afbbd7bd7de69f02b05cbafa20afef",
+      "chinese_sha256": "698ecb707983cfb29cec5189214b8d837c96af50fe5138ecd1599b06e9c46e64"
     },
     {
       "english_source": "docs/reference/cli.md",
@@ -216,8 +216,8 @@
     {
       "english_source": "docs/reference/protocol.md",
       "chinese_source": "docs/reference/protocol.zh-CN.md",
-      "english_sha256": "7ba121fc7b396b2d61a77376e8d5dc7be8907ac8fdc005e854b5c9c30cb1e52c",
-      "chinese_sha256": "d4f10f1ccce598e7c3fee8d1fdb8472890166308b92770f41e7dc7663d3511be"
+      "english_sha256": "d4551bfd73956832d3c913dac24f436fe9ed0a9a3ffa26e3017160058d0c5cc5",
+      "chinese_sha256": "08628aa67f9482c0fdbfd61371f413917167b0b9f05fcc8d80f2f0f67d9936d3"
     },
     {
       "english_source": "docs/roadmap.md",

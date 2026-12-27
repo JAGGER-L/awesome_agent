@@ -8,7 +8,7 @@ from enum import StrEnum
 from math import isfinite
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict
 
 from awesome_agent.agent import (
     AgentRuntimeContext,
@@ -962,7 +962,7 @@ class TurnCoordinator:
         reason: str,
         facts: ObservedTurnFacts,
     ) -> None:
-        expected_manifest = await self._expected_terminal_manifest(turn, facts)
+        expected = await self._expected_terminal_facts(turn, facts)
         await self._persist_terminal_write(
             lambda: self._conversation.complete_turn(
                 turn.id,
@@ -976,8 +976,7 @@ class TurnCoordinator:
                 turn,
                 answer,
                 reason,
-                facts,
-                expected_manifest,
+                expected,
             ),
             outcome="completed",
         )
@@ -998,7 +997,7 @@ class TurnCoordinator:
         error_code: str,
         facts: ObservedTurnFacts,
     ) -> None:
-        expected_manifest = await self._expected_terminal_manifest(turn, facts)
+        expected = await self._expected_terminal_facts(turn, facts)
         await self._persist_terminal_write(
             lambda: self._conversation.fail_turn(
                 turn.id,
@@ -1009,8 +1008,7 @@ class TurnCoordinator:
             committed=lambda: self._failed_turn_matches(
                 turn,
                 error_code,
-                facts,
-                expected_manifest,
+                expected,
             ),
             outcome="failed",
         )
@@ -1031,7 +1029,7 @@ class TurnCoordinator:
         turn: Turn,
         facts: ObservedTurnFacts,
     ) -> None:
-        expected_manifest = await self._expected_terminal_manifest(turn, facts)
+        expected = await self._expected_terminal_facts(turn, facts)
         await self._persist_terminal_write(
             lambda: self._conversation.cancel_turn(
                 turn.id,
@@ -1040,8 +1038,7 @@ class TurnCoordinator:
             ),
             committed=lambda: self._cancelled_turn_matches(
                 turn,
-                facts,
-                expected_manifest,
+                expected,
             ),
             outcome="cancelled",
         )
@@ -1069,10 +1066,9 @@ class TurnCoordinator:
         turn: Turn,
         answer: str,
         reason: str,
-        facts: ObservedTurnFacts,
-        expected_manifest: tuple[dict[str, JsonValue], ...] | None,
+        expected: ObservedTurnFacts | None,
     ) -> bool:
-        if expected_manifest is None:
+        if expected is None:
             return False
         current = await self._current_turn(turn)
         if current is None:
@@ -1094,22 +1090,21 @@ class TurnCoordinator:
             and assistant.metadata
             == {
                 "citations": [
-                    citation.model_dump(mode="json") for citation in facts.citations
+                    citation.model_dump(mode="json") for citation in expected.citations
                 ]
             }
-            and observed.usage == facts.usage
+            and observed.usage == expected.usage
             and observed.termination_reason == reason
-            and observed.context_manifest == expected_manifest
+            and observed.context_manifest == expected.context_manifest
         )
 
     async def _failed_turn_matches(
         self,
         turn: Turn,
         error_code: str,
-        facts: ObservedTurnFacts,
-        expected_manifest: tuple[dict[str, JsonValue], ...] | None,
+        expected: ObservedTurnFacts | None,
     ) -> bool:
-        if expected_manifest is None:
+        if expected is None:
             return False
         current = await self._current_turn(turn)
         if current is None:
@@ -1118,17 +1113,16 @@ class TurnCoordinator:
         return (
             observed.status is TurnStatus.FAILED
             and observed.error_code == error_code
-            and observed.usage == facts.usage
-            and observed.context_manifest == expected_manifest
+            and observed.usage == expected.usage
+            and observed.context_manifest == expected.context_manifest
         )
 
     async def _cancelled_turn_matches(
         self,
         turn: Turn,
-        facts: ObservedTurnFacts,
-        expected_manifest: tuple[dict[str, JsonValue], ...] | None,
+        expected: ObservedTurnFacts | None,
     ) -> bool:
-        if expected_manifest is None:
+        if expected is None:
             return False
         current = await self._current_turn(turn)
         if current is None:
@@ -1137,20 +1131,25 @@ class TurnCoordinator:
         return (
             observed.status is TurnStatus.CANCELLED
             and observed.termination_reason == "cancelled"
-            and observed.usage == facts.usage
-            and observed.context_manifest == expected_manifest
+            and observed.usage == expected.usage
+            and observed.context_manifest == expected.context_manifest
         )
 
-    async def _expected_terminal_manifest(
+    async def _expected_terminal_facts(
         self,
         turn: Turn,
         facts: ObservedTurnFacts,
-    ) -> tuple[dict[str, JsonValue], ...] | None:
+    ) -> ObservedTurnFacts | None:
         current = await self._current_turn(turn)
         if current is None:
             return None
         _, observed = current
-        return facts.context_manifest or observed.context_manifest
+        return facts.model_copy(
+            update={
+                "usage": facts.usage.with_web_reservations(observed.usage.web_requests),
+                "context_manifest": facts.context_manifest or observed.context_manifest,
+            }
+        )
 
     async def _current_turn(self, turn: Turn) -> tuple[ThreadView, Turn] | None:
         try:
@@ -1462,6 +1461,7 @@ def _checkpoint_budget_state_is_valid(state: AgentState, turn: Turn) -> bool:
         and 0 <= state["model_calls"] <= turn.budgets.model_calls
         and 0 <= state["tool_calls"] <= turn.budgets.tool_calls
         and 0 <= state["web_requests"] <= turn.budgets.web_requests
+        and turn.usage.web_requests <= turn.budgets.web_requests
         and 0 <= state["provider_retries"] <= turn.budgets.provider_retries
         and 0 <= state["compressions"] <= turn.budgets.compressions
         and state["active_execution_seconds"] >= 0

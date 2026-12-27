@@ -65,7 +65,7 @@ def create_web_fetch_handler(
     ) -> ToolOutput:
         options = cast(WebFetchArguments, arguments)
         request = _fetch_request(options, blocked_domains=canonical_domains)
-        context.capability_quotas.consume("network.read")
+        await context.capability_quotas.consume("network.read")
         try:
             response = await provider.fetch(request)
         except WebProviderError as error:

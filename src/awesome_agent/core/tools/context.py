@@ -60,16 +60,18 @@ class ToolResourceGrant(BaseModel):
 
 
 class CapabilityQuotaLedger:
-    """Synchronous per-context capability quotas with readable usage deltas."""
+    """Per-context quotas, optionally committed before dispatching an effect."""
 
-    __slots__ = ("_limits", "_used_counts")
+    __slots__ = ("_limits", "_reserve", "_used_counts")
 
     def __init__(
         self,
         limits: Mapping[str, int] | None = None,
         *,
         used_counts: Mapping[str, int] | None = None,
+        reserve: Callable[[str, int], Awaitable[bool]] | None = None,
     ) -> None:
+        self._reserve = reserve
         self._limits = self._validated_counts(limits or {}, label="limit")
         self._used_counts = self._validated_counts(
             used_counts or {},
@@ -107,9 +109,15 @@ class CapabilityQuotaLedger:
                 metadata={"capability": capability},
             )
 
-    def consume(self, capability: str, amount: int = 1) -> int:
+    async def consume(self, capability: str, amount: int = 1) -> int:
         self.require_remaining(capability, amount)
         used = self.used(capability) + amount
+        if self._reserve is not None and not await self._reserve(capability, used):
+            raise ExpectedToolFailure(
+                ToolErrorCode.WEB_REQUEST_BUDGET_EXHAUSTED,
+                "The web request could not reserve a new budget unit.",
+                metadata={"capability": capability},
+            )
         self._used_counts[capability] = used
         return used
 

@@ -307,6 +307,44 @@ class SQLiteConversationRepositories:
             lambda connection: self._complete_turn(connection, assistant_entry, turn)
         )
 
+    async def reserve_web_request(
+        self,
+        turn_id: str,
+        *,
+        thread_id: str,
+        workspace_key: str,
+        count: int,
+        updated_at: datetime,
+    ) -> bool:
+        """Claim a new cumulative count in the Turn transaction before Web I/O."""
+
+        def reserve(connection: sqlite3.Connection) -> bool:
+            current = self._turns.get(turn_id, connection=connection)
+            thread = self._threads.get(thread_id, connection=connection)
+            if (
+                not current
+                or current.thread_id != thread_id
+                or not thread
+                or thread.workspace_key != workspace_key
+                or current.status is not TurnStatus.IN_PROGRESS
+                or type(count) is not int
+                or not current.usage.web_requests
+                < count
+                <= current.budgets.web_requests
+            ):
+                return False
+            # A checkpoint written by an older runtime may have a higher count.
+            updated = current.model_copy(
+                update={
+                    "usage": current.usage.with_web_reservations(count),
+                    "updated_at": max(updated_at, current.updated_at),
+                }
+            )
+            self._turns.update(updated, connection=connection)
+            return True
+
+        return await self._database.write(reserve)
+
     async def update_in_progress_turn(
         self,
         turn: Turn,
@@ -589,6 +627,8 @@ class SQLiteConversationRepositories:
         if current is None:
             raise TurnNotFound(turn.id)
         require_turn_transition(current.status, TurnStatus.COMPLETED)
+        if turn.usage.web_requests < current.usage.web_requests:
+            raise ConversationConflict("Turn finalization lost a Web reservation.")
         if (
             current.context_manifest
             and current.context_manifest != turn.context_manifest
@@ -637,6 +677,8 @@ class SQLiteConversationRepositories:
         if current is None:
             raise TurnNotFound(turn.id)
         require_turn_transition(current.status, turn.status)
+        if turn.usage.web_requests < current.usage.web_requests:
+            raise ConversationConflict("Turn finalization lost a Web reservation.")
         if (
             current.context_manifest
             and current.context_manifest != turn.context_manifest

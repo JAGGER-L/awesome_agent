@@ -25,27 +25,31 @@ class _ActivityWriter:
         del activity
 
 
-def test_capability_quota_consumption_exposes_stable_usage_snapshot() -> None:
+@pytest.mark.asyncio
+async def test_capability_quota_consumption_exposes_stable_usage_snapshot() -> None:
     ledger = CapabilityQuotaLedger(
         {"network.read": 3},
         used_counts={"network.read": 1},
     )
 
     assert ledger.remaining("network.read") == 2
-    assert ledger.consume("network.read") == 2
+    assert await ledger.consume("network.read") == 2
     snapshot = ledger.used_counts
 
     assert isinstance(snapshot, MappingProxyType)
     assert snapshot == {"network.read": 2}
     assert ledger.remaining("network.read") == 1
 
-    ledger.consume("network.read")
+    await ledger.consume("network.read")
 
     assert snapshot == {"network.read": 2}
     assert ledger.used_counts == {"network.read": 3}
 
 
-def test_capability_quota_fails_closed_without_limit_and_never_overdraws() -> None:
+@pytest.mark.asyncio
+async def test_capability_quota_fails_closed_without_limit_and_never_overdraws() -> (
+    None
+):
     missing = CapabilityQuotaLedger()
 
     with pytest.raises(ExpectedToolFailure) as missing_error:
@@ -55,10 +59,10 @@ def test_capability_quota_fails_closed_without_limit_and_never_overdraws() -> No
     assert missing.used_counts == {}
 
     ledger = CapabilityQuotaLedger({"network.read": 1})
-    ledger.consume("network.read")
+    await ledger.consume("network.read")
 
     with pytest.raises(ExpectedToolFailure) as exhausted_error:
-        ledger.consume("network.read")
+        await ledger.consume("network.read")
 
     assert exhausted_error.value.code is ToolErrorCode.WEB_REQUEST_BUDGET_EXHAUSTED
     assert exhausted_error.value.metadata == {"capability": "network.read"}

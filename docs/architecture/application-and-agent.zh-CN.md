@@ -183,7 +183,10 @@ execute_one_tool
 
 `tool_results` 存储每个完整序列化的 `ToolResult`，包括其中由 Core 定义的最小
 `Citation` tuple。每个 result 完成后，Agent 会在 `AgentState.citations` 中派生有序 Turn
-快照；该快照和 `web_requests` 计数都会经过 checkpoint recovery。Finalization 校验
+快照。该快照和 `web_requests` 计数都会经过 checkpoint recovery。Application 在批准后、
+请求提供商前，将递增的 Web 计数提交至 SQLite 中进行中 Turn 的 usage。事务核对
+Workspace、Thread、Turn、状态及冻结预算，旧计数无法重复占用同一份额度。恢复和所有
+终态均保留检查点与持久预留中的较大值，计数中不附加查询或 URL。Finalization 校验
 `[[S1]]` marker，Conversation 把同一来源随 assistant entry 持久化，Protocol v5 再投影给
 TUI 与 headless 界面。
 

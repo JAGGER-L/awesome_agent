@@ -1849,7 +1849,10 @@ class _LocalApplicationBackend:
             pending = self._interactions.create(
                 kind=InteractionKind.RECOVERY_DECISION,
                 prompt=(
-                    f"{recovery.uncertain_tool or 'A tool'} may have run. "
+                    "A Web request may have been sent. Reserved units stay used "
+                    "even if sending was interrupted. Retry requires remaining quota."
+                    if recovery.uncertain_tool in {"web_fetch", "web_search"}
+                    else f"{recovery.uncertain_tool or 'A tool'} may have run. "
                     "Retry may repeat effects. Abort does not undo file changes."
                     if uncertain
                     else "Resume this unfinished Turn from its verified checkpoint?"
@@ -2625,6 +2628,17 @@ class _LocalApplicationBackend:
                         decision = await self._interactions.wait(pending.id)
                     return ToolApprovalDecision(decision.value)
 
+                async def reserve_quota(capability: str, count: int) -> bool:
+                    return (
+                        capability == "network.read"
+                        and await runtime.conversation.reserve_web_request(
+                            turn_id,
+                            thread_id=turn.thread_id,
+                            workspace_key=self._workspace.key,
+                            count=count,
+                        )
+                    )
+
                 async def tool_context(
                     state: object,
                     request: ToolRequest,
@@ -2648,7 +2662,12 @@ class _LocalApplicationBackend:
                         approval_resolver=resolve_tool_interaction,
                         capability_quotas=CapabilityQuotaLedger(
                             {"network.read": budgets.web_requests},
-                            used_counts={"network.read": agent_state["web_requests"]},
+                            used_counts={
+                                "network.read": max(
+                                    agent_state["web_requests"], turn.usage.web_requests
+                                )
+                            },
+                            reserve=reserve_quota,
                         ),
                         citation_allocator=CitationAllocator(
                             tuple(

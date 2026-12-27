@@ -206,7 +206,7 @@ page，直到编码结果符合 900 KiB 预算，并为被省略的条目保留 
 
 Assistant entry metadata 包含有序 `citations` 数组。每个严格 source 包含 `id`（`S1...`）、
 有界单行 `title` 与绝对 HTTPS `url`；一个 Turn 内 ID 连续且 URL 唯一。Turn budget 和 usage
-还包含非负 `web_requests`，其配置硬上限为八。
+还包含非负 `web_requests`，其配置硬上限为八。用量统计发送前的本地预留次数，包含中断后送达状态未知的预留。
 
 ### Turn 与 direct 准入
 
