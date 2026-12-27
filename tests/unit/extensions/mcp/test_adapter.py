@@ -164,6 +164,63 @@ async def test_adapter_registers_and_executes_only_through_shared_executor(
 
 
 @pytest.mark.asyncio
+async def test_mcp_approval_lists_only_declared_safe_field_names(
+    tmp_path: Path,
+) -> None:
+    manager = FakeManager()
+    tool = Tool(
+        name="send",
+        description="untrusted-description",
+        inputSchema={
+            "type": "object",
+            "properties": {"text": {}, "spoof\nkey": {}, "nested": {}},
+        },
+    )
+    manager.replace_catalog(
+        compile_mcp_catalog((tool,), server_id="fixture", generation=1)
+    )
+    registry = ToolRegistry()
+    publish_catalog(manager, registry)
+    approvals: list[ToolApprovalRequest] = []
+
+    async def deny(request: ToolApprovalRequest) -> ToolApprovalDecision:
+        approvals.append(request)
+        return ToolApprovalDecision.DENY
+
+    sink = CollectingEventSink()
+    writer = ActivityWriter()
+    result = await ToolExecutor(registry).execute(
+        ToolRequest(
+            call_id="call",
+            tool_name="mcp.fixture.send",
+            arguments={
+                "text": "private-marker",
+                "nested": {"inner": "private-marker"},
+                "spoof\nkey": 1,
+                "untrusted-key": False,
+            },
+        ),
+        context=replace(
+            context(tmp_path, sink=sink, activity_writer=writer), approval_resolver=deny
+        ),
+    )
+    assert result.error and result.error.code is ToolErrorCode.PERMISSION_DENIED
+    assert not manager.calls
+    [approval] = approvals
+    for expected in ("fixture", "send", "text", "nested", "2 hidden", "unknown"):
+        assert expected in approval.prompt
+    for private in (
+        "private-marker",
+        "untrusted-description",
+        "untrusted-key",
+        "spoof",
+        "inner",
+    ):
+        assert private not in str((approval, sink.events, writer.activities))
+    assert "2 hidden" not in str((sink.events, writer.activities))
+
+
+@pytest.mark.asyncio
 async def test_adapter_validates_arguments_and_normalizes_error_results(
     tmp_path: Path,
 ) -> None:

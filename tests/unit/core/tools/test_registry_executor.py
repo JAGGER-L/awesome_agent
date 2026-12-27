@@ -3,6 +3,7 @@ import warnings
 from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar, cast
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import (
@@ -35,6 +36,8 @@ from awesome_agent.core.tools import (
     ToolSpec,
     ToolStatus,
 )
+from awesome_agent.core.tools.builtins.web_fetch import create_web_fetch_registration
+from awesome_agent.core.tools.builtins.web_search import create_web_search_registration
 from awesome_agent.core.tools.context import CapabilityQuotaLedger
 from awesome_agent.core.tools.errors import ToolInvariantError
 from awesome_agent.core.tools.executor import ToolExecutor
@@ -119,6 +122,71 @@ class CollectingActivityWriter(ToolActivityWriter):
 
     async def finalize(self, activity: ToolActivityDraft) -> None:
         self.activities.setdefault((activity.operation_id, activity.call_id), activity)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fetch", [False, True])
+async def test_outbound_preview_is_approval_only_and_omits_raw_web_arguments(
+    tmp_path: Path, fetch: bool
+) -> None:
+    provider = AsyncMock()
+    registered = (
+        create_web_fetch_registration(provider)
+        if fetch
+        else create_web_search_registration(provider, blocked_domains=("example.org",))
+    )
+    registry = ToolRegistry()
+    registry.register(
+        spec=registered.spec,
+        input_model=registered.input_model,
+        handler=registered.handler,
+        describe=registered.describe,
+        admit=registered.admit,
+    )
+    context, sink, writer = execution_context(tmp_path)
+    approvals: list[ToolApprovalRequest] = []
+
+    async def deny(request: ToolApprovalRequest) -> ToolApprovalDecision:
+        approvals.append(request)
+        return ToolApprovalDecision.DENY
+
+    context = replace(
+        context,
+        approval_resolver=deny,
+        capability_quotas=CapabilityQuotaLedger({"network.read": 1}),
+    )
+    arguments: dict[str, JsonValue] = (
+        {"url": "https://example.com/private-path?q=private-marker"}
+        if fetch
+        else {"query": "private-marker", "max_results": 3}
+    )
+    result = await ToolExecutor(registry).execute(
+        ToolRequest(
+            call_id="call_preview", tool_name=registered.spec.name, arguments=arguments
+        ),
+        context=context,
+    )
+    assert result.error and result.error.code == ToolErrorCode.PERMISSION_DENIED
+    assert context.capability_quotas.used("network.read") == 0
+    assert not provider.mock_calls
+    [approval] = approvals
+    assert "Tavily" in approval.prompt
+    assert "private-marker" not in str(approval) and "private-path" not in str(approval)
+    if fetch:
+        assert "example.com" in approval.prompt and "1 query" in approval.prompt
+        assert "URL" in approval.prompt and "characters" in approval.prompt
+    else:
+        assert "14 characters" in approval.prompt and "3 results" in approval.prompt
+        assert "1 excluded domain" in approval.prompt
+    durable = str(writer.activities) + str(sink.events)
+    for private in (
+        "example.com",
+        "private-path",
+        "private-marker",
+        "Tavily Privacy",
+        "excluded domain",
+    ):
+        assert private not in durable
 
 
 class FailingActivityWriter(ToolActivityWriter):

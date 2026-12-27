@@ -215,7 +215,12 @@ class ApplicationExtensionService:
                     prompt=(
                         "Local memory"
                         if arguments[0] == "local"
-                        else "Cloud memory · Mem0"
+                        else (
+                            "Mem0 Cloud stays on across workspaces and sessions. "
+                            "Eligible task text is sent automatically for search. "
+                            "Selected facts may be saved after answers. "
+                            "Off stops future use and does not delete cloud data."
+                        )
                     ),
                     options=(
                         CommandOption(value="off", label="Off", selected=not enabled),
@@ -401,6 +406,12 @@ class ApplicationExtensionService:
                     workspace_key=identity.workspace_key,
                 )
             except Mem0CloudError as cloud_error:
+                if cloud_error.diagnostic.code == "mem0_query_filtered":
+                    return error(
+                        "mem0_query_filtered",
+                        "Search stayed local. Remove sensitive data, paths and code "
+                        "or shorten the query to 2,000 characters.",
+                    )
                 return error(
                     cloud_error.diagnostic.code, "Mem0 Cloud search did not complete."
                 )

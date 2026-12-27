@@ -26,6 +26,7 @@ from awesome_agent.core.tools.web_contracts import (
     web_fetch_urls_equivalent,
 )
 from awesome_agent.core.tools.web_errors import WebProviderError, WebProviderErrorCode
+from awesome_agent.safety import redact_text
 
 MAX_WEB_FETCH_CONTENT_CHARS = MAX_WEB_FETCH_CONTENT_CHARACTERS
 MAX_WEB_FETCH_OUTPUT_CHARS = 28_000
@@ -128,11 +129,21 @@ def create_web_fetch_registration(
 
 
 def _describe_web_fetch(arguments: BaseModel) -> ToolInvocationDescription:
-    del arguments
+    url = cast(WebFetchArguments, arguments).url
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").encode("idna").decode("ascii")
+    if redact_text(host).redacted:
+        host = "[hidden]"
+    fields = parsed.query.count("&") + 1 if parsed.query else 0
     return ToolInvocationDescription(
         verb="Fetch",
         display_target="Web",
         approval_operation="send a requested URL to Tavily",
+        approval_preview=(
+            f"Tavily receives the full URL ({len(url)} characters) for host {host} "
+            f"with {fields} query field(s). "
+            "Thread approval also covers later searches and fetches."
+        ),
         approval_target=(
             "Tavily; the URL is sent under the Tavily Privacy Policy "
             "(https://www.tavily.com/privacy) and Platform Terms "

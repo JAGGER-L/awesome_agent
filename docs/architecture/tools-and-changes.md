@@ -116,7 +116,9 @@ ignore cancellation are detached only after their grace deadline and their
 result is consumed to avoid leaking task exceptions.
 
 Tool content is bounded before it enters Agent state or the transcript. Audit
-summaries retain argument names, not raw argument values.
+summaries keep names declared by the local input model. For dynamic or unknown
+keys they retain only a field count. Values and the local approval preview
+stay out of this summary.
 
 ## Replay safety
 

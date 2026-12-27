@@ -85,6 +85,20 @@ class LocalMemoryPolicy:
         )
 
 
+_SENSITIVE_QUERY = re.compile(
+    r"(?i)\[redacted\b|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bbearer\s+\S+|"
+    r"(?:\b(?:api[_ -]?key|token|password|credential|secret|authorization)|"
+    r"密码|密钥|令牌|口令)\s*[:=\uff1a]\s*\S+"
+)
+
+
+def safe_mem0_query(text: str) -> str | None:
+    """Accept the whole normalized query or skip recall. Never send a cut secret."""
+    if len(text) > 2000 or _SENSITIVE_QUERY.search(text):
+        return None
+    return LocalMemoryPolicy().evaluate(text).content
+
+
 class CloudMemoryPolicy:
     def __init__(self) -> None:
         self._base = LocalMemoryPolicy(max_entry_chars=500)

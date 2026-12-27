@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Iterator
 from typing import ClassVar, Protocol, cast
 
@@ -205,12 +206,34 @@ class McpToolAdapter:
             )
 
         def describe(arguments: BaseModel) -> ToolInvocationDescription:
-            del arguments
+            fields = arguments.model_extra or {}
+            declared = schema.get("properties")
+            names: list[str] = []
+            if isinstance(declared, dict):
+                for key in fields:
+                    if (
+                        key in declared
+                        and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}", key)
+                        and not key.lower().startswith(
+                            ("sk-", "ghp_", "github_pat_", "glpat-", "xox")
+                        )
+                    ):
+                        names.append(key)
+                        if len(names) == 6:
+                            break
+            visible = ", ".join(names) or "none shown"
+            hidden = len(fields) - len(names)
             return ToolInvocationDescription(
                 verb="Use MCP Tool",
                 display_target=namespace_name,
                 approval_operation="use",
                 approval_target=namespace_name,
+                approval_preview=(
+                    f"Server {self._server_id} receives all argument values "
+                    f"for {tool.name}. "
+                    f"Fields {visible} ({hidden} hidden). "
+                    "External use and side effects are unknown."
+                ),
             )
 
         def admit(

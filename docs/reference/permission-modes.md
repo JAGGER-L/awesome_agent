@@ -118,6 +118,11 @@ and interaction generation. The choices are:
 Shell commands, deletions and MCP calls default to **Deny**. Select **Allow once**
 explicitly to authorize one call.
 
+The MCP approval names the server and tool. It shows up to six simple,
+schema-declared field names and counts hidden ones. The server receives all
+argument values on approval. External use and side effects may be unknown.
+Deny the call if the displayed scope is insufficient to decide.
+
 For `network.read`, the safe first/default choice is **Deny** (`deny`), followed
 by **Allow once** (`allow_once`) and **Allow for this Thread**
 (`allow_thread_network`). The Thread choice covers later Web Search and Fetch
@@ -146,6 +151,14 @@ URL is processed under the [Tavily Privacy
 Policy](https://www.tavily.com/privacy) and [Tavily Platform
 Terms](https://www.tavily.com/terms). Search results and extracted content
 remain untrusted model context; approval does not make them authoritative.
+
+The local approval shows query length, result limit and the number of excluded
+domains for Search. Fetch shows the host, full URL length and query field count.
+Tavily receives the search text and exclusion list or the entire requested URL.
+The preview omits search text, paths and parameter values. It uses the private
+approval prompt and stays out of ordinary tool events and activity summaries.
+Terminal scrollback may still retain what you see. Deny or cancel to withhold
+permission. A Thread grant skips later prompts until revoked or cleared.
 
 In headless mode, `--allow-network` resolves only the active headless Turn's
 matching `network.read` interaction as `allow_once`. It cannot enable Web,

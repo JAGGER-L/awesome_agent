@@ -257,7 +257,8 @@ not silently fall back to another source.
 
 Secret values are represented with secret-aware types at configuration
 boundaries and redacted from supported event/output paths. Tool audit records
-argument names rather than raw values. Direct command/output persistence runs
+locally declared argument names or a count for dynamic keys. It excludes
+argument values and approval previews. Direct command/output persistence runs
 through redaction and length bounds.
 
 Redaction is defense in depth, not data-loss prevention. An approved shell

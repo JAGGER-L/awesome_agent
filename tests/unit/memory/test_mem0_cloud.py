@@ -212,6 +212,21 @@ async def test_late_managed_construction_closes_eventual_client(
 
 
 @pytest.mark.asyncio
+async def test_mem0_search_filters_explicit_sensitive_queries_before_call() -> None:
+    client = FakeClient()
+    adapter = Mem0CloudAdapter(client)
+    with pytest.raises(Mem0CloudError) as blocked:
+        await adapter.search(
+            "password=private-marker",
+            user_id=IDENTITY.user_id,
+            workspace_key=IDENTITY.workspace_key,
+        )
+    assert blocked.value.diagnostic.code == "mem0_query_filtered"
+    assert "private-marker" not in str(blocked.value)
+    assert not client.search_calls
+
+
+@pytest.mark.asyncio
 async def test_search_normalizes_and_enforces_remote_scope_and_limit() -> None:
     client = FakeClient()
     client.search_result = {

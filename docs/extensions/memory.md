@@ -153,11 +153,19 @@ workspace permission modes.
 ## What reaches the model
 
 At Turn preparation, Awesome snapshots both local documents. Local entries are
-deduplicated in `user` then `workspace` order. If Mem0 is enabled, the current
-natural-language input becomes the search query; cloud results duplicating
-managed local entries are removed. Handwritten Markdown outside the managed
+deduplicated in `user` then `workspace` order. Enabling Mem0 persists across sessions
+and workspaces. Eligible current natural-language input becomes an automatic
+search query. Cloud results duplicating managed local entries are removed. Handwritten Markdown outside the managed
 marker region still reaches local context but is not part of the Mem0
 deduplication input, so equivalent handwritten and cloud text can both appear.
+
+Both automatic recall and `/memory mem0 search` check the whole query locally.
+Queries over 2,000 characters or matching sensitive data, private paths, fenced
+code or command-output patterns are skipped as a whole (`mem0_query_filtered`).
+Filtered task text also skips optional post-answer distillation and cloud writes.
+The main model still receives its normal task input. Detection is heuristic.
+Use `/memory mem0 off` to stop future use. Turning it off keeps stored records.
+Use `/memory mem0 remove <id>` while enabled to remove a scoped record.
 
 Local and cloud failures deliberately differ. When local Memory is enabled, an
 invalid or unreadable `USER.md` or `MEMORY.md` propagates from snapshot capture
@@ -197,7 +205,7 @@ context. Inspect the realized manifest with `/context`.
 
 After a successful final answer, and only when Turn budget remains, Awesome may
 use at most one additional model call to extract up to five stable facts. The
-distiller receives redacted slices of the current user text (up to 4,000
+distiller receives redacted slices of eligible current user text (up to 2,000
 characters) and final answer (up to 8,000 characters), not the entire
 conversation or raw tool transcript.
 

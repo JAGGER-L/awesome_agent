@@ -263,7 +263,9 @@ export function presentCommandPayload(
         { label: "Local", value: payload.local_enabled ? "On" : "Off" },
         {
           label: "Cloud · Mem0",
-          value: payload.cloud_enabled ? "On" : "Off",
+          value: payload.cloud_enabled
+            ? "On across sessions and workspaces · automatic search with eligible task text and optional fact storage"
+            : "Off · does not delete saved cloud data",
         },
       ]);
     case "memory_document":

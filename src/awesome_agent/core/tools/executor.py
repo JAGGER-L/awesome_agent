@@ -4,6 +4,7 @@ import asyncio
 import logging
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Literal, cast
 
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -54,6 +55,28 @@ type ToolTerminalEventType = Literal[
 ]
 
 
+@dataclass(frozen=True, slots=True)
+class _AuditCall:
+    tool_name: str
+    call_id: str
+    input_summary: str
+
+    @classmethod
+    def capture(
+        cls, request: ToolRequest, registered: RegisteredTool | None
+    ) -> _AuditCall:
+        # Dynamic keys can contain user data even when all values are omitted.
+        declared = registered.input_model.model_fields if registered else {}
+        if not request.arguments:
+            summary = "arguments: none"
+        elif all(key in declared for key in request.arguments):
+            names = ", ".join(name[:100] for name in sorted(request.arguments)[:16])
+            summary = f"arguments: {names}"
+        else:
+            summary = f"arguments: {len(request.arguments)} fields"
+        return cls(request.tool_name, request.call_id, summary)
+
+
 class ToolExecutor:
     def __init__(
         self,
@@ -76,16 +99,17 @@ class ToolExecutor:
     ) -> ToolResult:
         started = context.monotonic()
         registered = self._registry.resolve(request.tool_name)
-        presentation = self._static_presentation(request, registered)
+        call = _AuditCall.capture(request, registered)
+        presentation = self._static_presentation(call, registered)
         if registered is None:
             await self._emit_started_with_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation,
             )
             return await self._error_result(
-                request,
+                call,
                 context,
                 started,
                 ToolErrorCode.NOT_FOUND,
@@ -97,10 +121,10 @@ class ToolExecutor:
             arguments = registered.input_model.model_validate(request.arguments)
         except asyncio.CancelledError as cancellation:
             await finish_cancellation_safe(
-                self._emit_started(request, context, presentation)
+                self._emit_started(call, context, presentation)
             )
             await self._finalize_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation=presentation,
@@ -108,13 +132,13 @@ class ToolExecutor:
             raise cancellation
         except ValidationError:
             await self._emit_started_with_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation,
             )
             return await self._error_result(
-                request,
+                call,
                 context,
                 started,
                 ToolErrorCode.INVALID_ARGUMENTS,
@@ -123,13 +147,13 @@ class ToolExecutor:
             )
         except Exception as error:
             await self._emit_started_with_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation,
             )
             await self._finalize_unexpected_failure(
-                request,
+                call,
                 context,
                 started,
                 presentation=presentation,
@@ -158,15 +182,16 @@ class ToolExecutor:
                     "approval_operation": description_result.approval_operation,
                     "approval_target": description_result.approval_target,
                     "approval_prompt": description_result.approval_prompt,
+                    "approval_preview": description_result.approval_preview,
                 },
                 strict=True,
             )
         except asyncio.CancelledError as cancellation:
             await finish_cancellation_safe(
-                self._emit_started(request, context, presentation)
+                self._emit_started(call, context, presentation)
             )
             await self._finalize_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation=presentation,
@@ -177,13 +202,13 @@ class ToolExecutor:
                 failure = validate_expected_tool_failure(error)
             except TypeError as contract_error:
                 await self._emit_started_with_cancellation(
-                    request,
+                    call,
                     context,
                     started,
                     presentation,
                 )
                 await self._finalize_unexpected_failure(
-                    request,
+                    call,
                     context,
                     started,
                     presentation=presentation,
@@ -192,13 +217,13 @@ class ToolExecutor:
                     "Unexpected tool invocation policy failure."
                 ) from contract_error
             await self._emit_started_with_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation,
             )
             return await self._error_result(
-                request,
+                call,
                 context,
                 started,
                 failure.code,
@@ -209,13 +234,13 @@ class ToolExecutor:
             )
         except Exception as error:
             await self._emit_started_with_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation,
             )
             await self._finalize_unexpected_failure(
-                request,
+                call,
                 context,
                 started,
                 presentation=presentation,
@@ -229,7 +254,7 @@ class ToolExecutor:
             target=description.display_target,
         )
         await self._emit_started_with_cancellation(
-            request,
+            call,
             context,
             started,
             presentation,
@@ -387,7 +412,7 @@ class ToolExecutor:
             )
         except asyncio.CancelledError as cancellation:
             await self._finalize_cancellation(
-                request,
+                call,
                 context,
                 started,
                 presentation=presentation,
@@ -395,7 +420,7 @@ class ToolExecutor:
             raise cancellation
         except TimeoutError:
             return await self._error_result(
-                request,
+                call,
                 context,
                 started,
                 ToolErrorCode.TIMEOUT,
@@ -407,7 +432,7 @@ class ToolExecutor:
                 failure = validate_expected_tool_failure(error)
             except TypeError as contract_error:
                 await self._finalize_unexpected_failure(
-                    request,
+                    call,
                     context,
                     started,
                     presentation=presentation,
@@ -416,7 +441,7 @@ class ToolExecutor:
                     "Unexpected tool handler failure."
                 ) from contract_error
             return await self._error_result(
-                request,
+                call,
                 context,
                 started,
                 failure.code,
@@ -427,7 +452,7 @@ class ToolExecutor:
             )
         except Exception as error:
             await self._finalize_unexpected_failure(
-                request,
+                call,
                 context,
                 started,
                 presentation=presentation,
@@ -442,7 +467,7 @@ class ToolExecutor:
             }
         )
         presentation = await self._finalize_handler_outcome(
-            request,
+            call,
             context,
             started,
             outcome="success",
@@ -451,8 +476,8 @@ class ToolExecutor:
             event_type=EventType.TOOL_COMPLETED,
         )
         result = ToolResult(
-            call_id=request.call_id,
-            tool_name=request.tool_name,
+            call_id=call.call_id,
+            tool_name=call.tool_name,
             status=ToolStatus.SUCCESS,
             content=output.content[: self._max_content_chars],
             metadata=output.metadata,
@@ -463,7 +488,7 @@ class ToolExecutor:
 
     @staticmethod
     def _static_presentation(
-        request: ToolRequest,
+        request: _AuditCall,
         registered: RegisteredTool | None,
     ) -> ToolPresentation:
         configured = (
@@ -480,7 +505,7 @@ class ToolExecutor:
 
     @staticmethod
     async def _emit_started(
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         presentation: ToolPresentation,
     ) -> None:
@@ -498,7 +523,7 @@ class ToolExecutor:
 
     async def _emit_started_with_cancellation(
         self,
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         started: float,
         presentation: ToolPresentation,
@@ -530,7 +555,7 @@ class ToolExecutor:
 
     async def _finalize_cancellation(
         self,
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         started: float,
         *,
@@ -560,7 +585,7 @@ class ToolExecutor:
 
     async def _finalize_unexpected_failure(
         self,
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         started: float,
         *,
@@ -684,6 +709,8 @@ class ToolExecutor:
         full_prompt = (
             description.approval_prompt or f"Do you want to {operation} {target}?"
         )
+        if description.approval_preview is not None:
+            full_prompt = f"{description.approval_preview} {full_prompt}"
         prompt = (
             full_prompt if len(full_prompt) <= 2_000 else f"{full_prompt[:1_999]}\u2026"
         )
@@ -696,7 +723,7 @@ class ToolExecutor:
 
     async def _error_result(
         self,
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         started: float,
         code: ToolErrorCode,
@@ -735,7 +762,7 @@ class ToolExecutor:
 
     async def _finalize_handler_outcome(
         self,
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         started: float,
         *,
@@ -865,7 +892,7 @@ class ToolExecutor:
 
     def _terminal_artifacts(
         self,
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         started: float,
         *,
@@ -875,12 +902,6 @@ class ToolExecutor:
     ) -> tuple[ToolPresentation, ToolActivityDraft]:
         duration_ms = max(0, round((context.monotonic() - started) * 1_000))
         measured = presentation.model_copy(update={"duration_ms": duration_ms})
-        argument_names = ", ".join(
-            name[:100] for name in sorted(request.arguments)[:16]
-        )
-        input_summary = (
-            f"arguments: {argument_names}" if argument_names else "arguments: none"
-        )
         return measured, ToolActivityDraft(
             thread_id=context.thread_id,
             turn_id=context.turn_id,
@@ -889,7 +910,7 @@ class ToolExecutor:
             origin=context.origin,
             tool_name=request.tool_name,
             outcome=outcome,
-            input_summary=input_summary,
+            input_summary=request.input_summary,
             result_summary=measured.summary,
             error_code=error_code,
             duration_ms=duration_ms,
@@ -898,7 +919,7 @@ class ToolExecutor:
 
     @staticmethod
     def _start_terminal_event(
-        request: ToolRequest,
+        request: _AuditCall,
         context: ToolExecutionContext,
         presentation: ToolPresentation,
         activity: ToolActivityDraft,

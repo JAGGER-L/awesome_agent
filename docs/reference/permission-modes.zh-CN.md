@@ -97,6 +97,10 @@ handler safety checks ------------> EFFECT or DENY
 
 Shell 命令、删除和 MCP 调用默认选中 **Deny**。要授权本次调用，请明确选择 **Allow once**。
 
+MCP 审批列出服务器和工具，最多展示 6 个由 schema 声明、格式简单的字段名，
+另列出隐藏数量。批准后服务器收到全部参数值。外部用途与副作用可能未知。
+如果预览不足以做出判断，请拒绝。
+
 对 `network.read`，安全的第一项/默认项是 **Deny**（`deny`），随后是 **Allow once**
 （`allow_once`）与 **Allow for this Thread**（`allow_thread_network`）。Thread 选项只覆盖
 后续 Web Search 与 Fetch 调用，不会授予其他网络 capability。
@@ -119,6 +123,12 @@ Runtime 重建、`/web revoke`、`/web off` 或 shutdown 也会清除网络 gran
 按照 [Tavily 隐私政策](https://www.tavily.com/privacy)与
 [Tavily 平台条款](https://www.tavily.com/terms)处理。搜索结果和提取正文仍是不受信任的模型
 上下文；审批不会让其内容自动成为权威事实。
+
+本地审批会给出搜索文本长度、结果上限和排除域名的数量。抓取时显示目标主机、
+完整 URL 长度和查询字段数。Tavily 会收到查询正文和排除列表，或完整的目标 URL。
+预览省略搜索正文、路径和参数值，只通过私有审批提示展示，不进入普通工具事件和活动摘要。
+终端回滚缓冲区仍可能保留画面。拒绝或取消即可阻止本次授权。
+授予当前 Thread 权限后，后续调用在撤回或清除前不再逐次提示。
 
 Headless 模式下，`--allow-network` 只会把当前 headless Turn 中匹配的 `network.read`
 interaction 解析为 `allow_once`。它不能启用 Web、创建 Thread grant、批准其他 interaction，

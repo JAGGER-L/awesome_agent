@@ -64,6 +64,25 @@ class StatusProjector:
 
 
 @pytest.mark.asyncio
+async def test_recall_guard_also_skips_optional_post_answer_work() -> None:
+    distiller = Distiller(DistillationResult(status=DistillationStatus.COMPLETED))
+    adapter = CloudAdapter()
+    statuses = StatusProjector()
+    finalizer = Mem0PostAnswerFinalizer(
+        distiller=cast(Any, distiller),
+        adapter=cast(Any, adapter),
+        identity=_identity(),
+        project_status=statuses,
+    )
+    result = await finalizer.finalize(
+        _request().model_copy(update={"user_text": "token=private-marker"})
+    )
+    assert not distiller.calls and adapter.add_calls == 0
+    assert result.final_answer == "done" and result.model_calls == 0
+    assert statuses.statuses == [(True, "skipped")]
+
+
+@pytest.mark.asyncio
 async def test_replay_after_remote_write_uses_fact_hash_deduplication() -> None:
     candidate = MemoryCandidate(
         scope=MemoryScope.USER,

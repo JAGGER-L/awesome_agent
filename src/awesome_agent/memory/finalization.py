@@ -11,6 +11,7 @@ from awesome_agent.memory.distiller import DistillationStatus, MemoryDistiller
 from awesome_agent.memory.identity import Mem0Identity
 from awesome_agent.memory.mem0_cloud import Mem0CloudAdapter, Mem0CloudError
 from awesome_agent.memory.models import Mem0Diagnostic
+from awesome_agent.memory.policy import safe_mem0_query
 from awesome_agent.modeling import ModelUsage
 
 
@@ -50,6 +51,14 @@ class Mem0PostAnswerFinalizer:
                         code="mem0_scope_mismatch",
                         operation="finalize",
                     ),
+                ),
+            )
+        if safe_mem0_query(request.user_text) is None:
+            return await self._result(
+                request,
+                status="skipped",
+                diagnostics=(
+                    Mem0Diagnostic(code="mem0_query_filtered", operation="finalize"),
                 ),
             )
         distilled = await self._distiller.distill(

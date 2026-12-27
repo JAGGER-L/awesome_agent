@@ -207,7 +207,7 @@ Provider secret 来自 process environment 或用户通过显式 `/auth` 选择�
 到其他来源。
 
 Secret 值在配置边界以 secret-aware type 表示，并从受支持的 event/output 路径中脱敏。
-工具审计记录参数名称，不记录原始值。直接命令/输出的持久化会经过脱敏与长度限制。
+工具审计记录本地声明的参数名，动态字段只记数量。参数值和审批预览不写入审计摘要。直接命令/输出的持久化会经过脱敏与长度限制。
 
 脱敏是纵深防御，而不是 data-loss prevention。获批 shell 命令可以读取用户可访问的 host
 数据，提示词也可以要求模型泄露有意提供给它的内容。请避免把 secret 放入工作区或作为

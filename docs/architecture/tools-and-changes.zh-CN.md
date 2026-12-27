@@ -93,8 +93,8 @@ admission 与 capability policy 回答不同问题：admission 判断这一项�
 原始取消。忽略取消的 handler task 只有在其宽限期限结束后才会被 detach，其结果仍会被
 消费，避免泄漏 task exception。
 
-工具内容进入 Agent state 或 transcript 前会受到边界约束。审计 summary 只保留参数名，
-不保留原始参数值。
+工具内容进入 Agent state 或 transcript 前会受到边界约束。审计摘要只保留本地
+输入模型声明的字段名。包含动态或未知字段时只保存数量，省略参数值和本地审批预览。
 
 ## 重放安全性
 

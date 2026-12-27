@@ -54,8 +54,8 @@
     {
       "english_source": "docs/architecture/security-and-dependencies.md",
       "chinese_source": "docs/architecture/security-and-dependencies.zh-CN.md",
-      "english_sha256": "763f38c63b04f15ff6cc8fe99eb8830b15c1901c462fa1fab69b445e5d60b17a",
-      "chinese_sha256": "f76ab712c54e94a779c27949a9c19d6714e6d99fbb112efc7981112eb6067935"
+      "english_sha256": "3f7177b6b587c28f54786ad4269ca4929999f4591cd9e61d983def13479f5022",
+      "chinese_sha256": "21c7fc4d96d3002ad3b4d281388ca22a24464b2abd281279d0ce0b70b4caee36"
     },
     {
       "english_source": "docs/architecture/storage-and-recovery.md",
@@ -66,8 +66,8 @@
     {
       "english_source": "docs/architecture/tools-and-changes.md",
       "chinese_source": "docs/architecture/tools-and-changes.zh-CN.md",
-      "english_sha256": "701a9df0af02cd61087ea508f394f2af756fd17672d0b75b2c425bafd86f5582",
-      "chinese_sha256": "13384ee62d81ed211b67af9f751447649cf81ad09905fa74a7b9830a1876129f"
+      "english_sha256": "a25f9c6a7ab78453d0f09778bf0288947a768749e723c785206ec780af2547fe",
+      "chinese_sha256": "6ca2da36d7f2c7ec4dbfe735b46d773172288d8a673cab928d80482f352e76df"
     },
     {
       "english_source": "docs/concepts/README.md",
@@ -144,8 +144,8 @@
     {
       "english_source": "docs/extensions/memory.md",
       "chinese_source": "docs/extensions/memory.zh-CN.md",
-      "english_sha256": "1ba61f8d6e2bd4b5058d6c9d29433584553b2488656eb29cdaa8295ac67378fb",
-      "chinese_sha256": "a71fc0badc1ba6e185c97bbac7d72a6f1bafdfb5eec6a9edf212c1f11c17b219"
+      "english_sha256": "9c0b63de29c128cb4b56526c2b529656676bd6dcb27ab097aab3f16913575f35",
+      "chinese_sha256": "46e9bdc94d101c579c04e68f68ac415ba508d32effaade071e439849cdbda7d2"
     },
     {
       "english_source": "docs/extensions/skills.md",
@@ -210,8 +210,8 @@
     {
       "english_source": "docs/reference/permission-modes.md",
       "chinese_source": "docs/reference/permission-modes.zh-CN.md",
-      "english_sha256": "9c40d411b5073488b5b0ed831059bec8019a9a0a8fb967486eefb5aeef3957ef",
-      "chinese_sha256": "a55e54c064c2340ec9e90087c5fba4c46079f0246906f3d1c0b0950475ee3ba7"
+      "english_sha256": "aad9969394c684355b69a0147944f7a6c27ab21763f47de88dd19ca4c4ac9204",
+      "chinese_sha256": "b242882dd8060d042b1fba96c92da2609263421db1b00915adc32d17ba40b5c5"
     },
     {
       "english_source": "docs/reference/protocol.md",

@@ -21,6 +21,7 @@ from awesome_agent.context.tokens import (
 from awesome_agent.memory.identity import Mem0Identity
 from awesome_agent.memory.mem0_cloud import MEM0_MAX_RESULTS, Mem0CloudError
 from awesome_agent.memory.models import CloudMemory, Mem0Diagnostic, MemoryDocument
+from awesome_agent.memory.policy import safe_mem0_query
 from awesome_agent.modeling import (
     AssistantMessage,
     ModelIdentitySnapshot,
@@ -254,6 +255,11 @@ async def mem0_context_source(
 ) -> Mem0ContextResult:
     if not enabled or not query.strip():
         return Mem0ContextResult()
+    safe_query = safe_mem0_query(query)
+    if safe_query is None:
+        return Mem0ContextResult(
+            diagnostic=Mem0Diagnostic(code="mem0_query_filtered", operation="search")
+        )
     if adapter is None:
         return Mem0ContextResult(
             diagnostic=initialization_diagnostic
@@ -261,7 +267,7 @@ async def mem0_context_source(
         )
     try:
         memories = await adapter.search(
-            query,
+            safe_query,
             user_id=identity.user_id,
             workspace_key=identity.workspace_key,
             limit=MEM0_MAX_RESULTS,

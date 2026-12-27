@@ -17,6 +17,22 @@ const credential = (
 });
 
 describe("catalog and configuration presenters", () => {
+  it("explains persistent automatic recall and what disabling Mem0 keeps", () => {
+    const memory = (cloud_enabled: boolean) =>
+      JSON.stringify(
+        presentCommandPayload("memory", {
+          kind: "memory_status",
+          local_available: true,
+          local_enabled: false,
+          cloud_provider: "mem0",
+          cloud_available: true,
+          cloud_enabled,
+        }),
+      );
+    expect(memory(true)).toContain("automatic");
+    expect(memory(true)).toContain("across");
+    expect(memory(false)).toContain("delete");
+  });
   it("registers canonical rename completion without a placeholder", () => {
     expect(findCommand("rename")).toMatchObject({
       completion: "/rename",

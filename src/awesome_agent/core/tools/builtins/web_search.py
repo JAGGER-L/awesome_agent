@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from typing import cast
 
 from pydantic import BaseModel, Field, field_validator
@@ -125,19 +126,27 @@ def create_web_search_registration(
             provider,
             blocked_domains=blocked_domains,
         ),
-        describe=_describe_web_search,
+        describe=partial(_describe_web_search, excluded_count=len(blocked_domains)),
         admit=_admit_web_search,
         replay_safety=ToolReplaySafety.NON_REPLAYABLE,
         timeout_resolver=_search_timeout,
     )
 
 
-def _describe_web_search(arguments: BaseModel) -> ToolInvocationDescription:
-    del arguments
+def _describe_web_search(
+    arguments: BaseModel, *, excluded_count: int
+) -> ToolInvocationDescription:
+    options = cast(WebSearchArguments, arguments)
     return ToolInvocationDescription(
         verb="Search",
         display_target="Web",
         approval_operation="send a search query to Tavily",
+        approval_preview=(
+            f"Tavily receives the query ({len(options.query)} characters), "
+            f"a limit of {options.max_results} results and "
+            f"{excluded_count} excluded domain(s). "
+            "Thread approval also covers later searches and fetches."
+        ),
         approval_target=(
             "Tavily; the query is sent under the Tavily Privacy Policy "
             "(https://www.tavily.com/privacy) and Platform Terms "
