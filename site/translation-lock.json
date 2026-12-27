@@ -42,8 +42,8 @@
     {
       "english_source": "docs/architecture/protocol-and-tui.md",
       "chinese_source": "docs/architecture/protocol-and-tui.zh-CN.md",
-      "english_sha256": "fd9ede002561454d9a2170b6d2a2f59a0cff6a7d8a013df41286eaf48c1bf4e2",
-      "chinese_sha256": "630dfbd4afed870fe0038d629ebc0a6a8fac1da11b9701e16afa66b04a6532d7"
+      "english_sha256": "77467c6c23c4163b4f158fc08b245748c1523a8699804f7ed5e3e4a050a45152",
+      "chinese_sha256": "e8c486473a9c2ccbbc4003169e584e6d88055afc4e79307034a6305fdd88a2fa"
     },
     {
       "english_source": "docs/architecture/request-lifecycles.md",

@@ -7,9 +7,12 @@ export class NdjsonError extends Error {
   }
 }
 
+const EMPTY = new Uint8Array();
+
 export class NdjsonDecoder {
   readonly #decoder = new TextDecoder("utf-8", { fatal: true });
-  #buffer = new Uint8Array();
+  #buffer = EMPTY;
+  #length = 0;
   #discardingOversizedLine = false;
   #finished = false;
 
@@ -29,15 +32,23 @@ export class NdjsonDecoder {
       const terminator = chunk.indexOf(0x0a, offset);
       const end = terminator === -1 ? chunk.byteLength : terminator;
       const segment = chunk.subarray(offset, end);
-      if (this.#buffer.byteLength + segment.byteLength > MAX_FRAME_BYTES) {
-        this.#buffer = new Uint8Array();
+      if (this.#length + segment.byteLength > MAX_FRAME_BYTES) {
+        this.#reset();
         this.#discardingOversizedLine = terminator === -1;
         throw new NdjsonError(`NDJSON frame exceeds ${MAX_FRAME_BYTES} bytes`);
       }
-      this.#append(segment);
-      if (terminator === -1) return values;
+      if (terminator === -1) {
+        this.#append(segment);
+        return values;
+      }
 
-      const value = this.#consumeLine();
+      // Consume complete lines synchronously. Only partial lines must own their bytes.
+      let line = segment;
+      if (this.#length) {
+        this.#append(segment);
+        line = this.#take();
+      }
+      const value = this.#consumeLine(line);
       if (value !== undefined) values.push(value);
       offset = terminator + 1;
     }
@@ -50,28 +61,43 @@ export class NdjsonDecoder {
     if (this.#discardingOversizedLine) {
       throw new NdjsonError("Oversized NDJSON frame was not terminated");
     }
-    const value = this.#consumeLine();
+    const value = this.#consumeLine(this.#take());
     return value === undefined ? [] : [value];
   }
 
   #append(segment: Uint8Array): void {
-    if (segment.byteLength === 0) return;
-    const joined = new Uint8Array(this.#buffer.byteLength + segment.byteLength);
-    joined.set(this.#buffer);
-    joined.set(segment, this.#buffer.byteLength);
-    this.#buffer = joined;
+    const required = this.#length + segment.byteLength;
+    if (required > this.#buffer.byteLength) {
+      const capacity = Math.min(
+        MAX_FRAME_BYTES,
+        Math.max(required, 256, this.#buffer.byteLength * 2),
+      );
+      const grown = new Uint8Array(capacity);
+      grown.set(this.#buffer.subarray(0, this.#length));
+      this.#buffer = grown;
+    }
+    this.#buffer.set(segment, this.#length);
+    this.#length = required;
   }
 
-  #consumeLine(): unknown | undefined {
-    let bytes = this.#buffer;
-    this.#buffer = new Uint8Array();
+  #reset(): void {
+    this.#buffer = EMPTY;
+    this.#length = 0;
+  }
+
+  #take(): Uint8Array {
+    const bytes = this.#buffer.subarray(0, this.#length);
+    this.#reset();
+    return bytes;
+  }
+
+  #consumeLine(bytes: Uint8Array): unknown | undefined {
     if (bytes.at(-1) === 0x0d) bytes = bytes.subarray(0, bytes.byteLength - 1);
     if (bytes.byteLength === 0) return undefined;
 
     let text: string;
     try {
-      text = this.#decoder.decode(bytes, { stream: true });
-      text += this.#decoder.decode();
+      text = this.#decoder.decode(bytes);
     } catch (error) {
       throw new NdjsonError("NDJSON frame is not valid UTF-8", {
         cause: error,

@@ -189,6 +189,11 @@ sequential byte stream, while accepted ordinary requests run in independent
 tasks. This prevents a slow provider or command from blocking urgent control
 parsing.
 
+The TUI decodes a complete line directly from the incoming chunk. For a split
+line it copies partial bytes into its own buffer, doubles capacity as needed up
+to 1 MiB, and releases the buffer on completion or overflow. UTF-8 validation
+runs on complete lines, including the final unterminated line at EOF.
+
 | Resource | Bound |
 | --- | ---: |
 | Core request line | 1 MiB |
