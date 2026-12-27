@@ -31,6 +31,7 @@ from awesome_agent.contract_versions import (
 )
 from awesome_agent.conversation.models import Thread, ThreadView
 from awesome_agent.core.changes import ChangeDelta
+from awesome_agent.core.skill_names import SKILL_NAME_PATTERN
 from awesome_agent.core.tools.permissions import PermissionMode
 from awesome_agent.modeling.catalog import ModelCatalog, ModelIdentitySnapshot
 
@@ -65,6 +66,34 @@ class ProviderCredentialSetStatus(StrEnum):
     DELETED = "deleted"
     INVALID = "invalid"
     CONFIRM_UNVERIFIED = "confirm_unverified"
+
+
+class WorkspaceTrustRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    action: Literal["status", "revoke"]
+    workspace_key: str | None = Field(default=None, pattern=r"^ws_[a-f0-9]{32}$")
+
+    @model_validator(mode="after")
+    def require_exact_target(self) -> Self:
+        if self.action == "status" and "workspace_key" in self.model_fields_set:
+            raise ValueError("Status uses only the current directory.")
+        if self.action == "revoke" and self.workspace_key is None:
+            raise ValueError("Revocation requires the current workspace key.")
+        return self
+
+
+class WorkspaceTrustResult(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    workspace_key: str = Field(pattern=r"^ws_[a-f0-9]{32}$")
+    canonical_path: str = Field(min_length=1, max_length=32768)
+    trusted: bool
+    revoked: bool
+
+    @model_validator(mode="after")
+    def consistent_status(self) -> Self:
+        if self.revoked and self.trusted:
+            raise ValueError("Trust cannot be both retained and revoked.")
+        return self
 
 
 class ProviderCredentialSetRequest(BaseModel):
@@ -108,7 +137,7 @@ class ProviderCredentialSetResult(BaseModel):
 class SkillPackageSummary(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     description: str = Field(min_length=1, max_length=500)
 
 
@@ -146,20 +175,20 @@ class SkillInstallRequest(BaseModel):
 class SkillInstallResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     status: Literal["installed", "replaced"]
 
 
 class SkillRemoveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
 
 
 class SkillRemoveResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     status: Literal["removed"]
 
 

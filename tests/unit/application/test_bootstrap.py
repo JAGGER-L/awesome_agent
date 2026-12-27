@@ -55,6 +55,7 @@ def test_bootstrap_admission_is_one_closed_phase_table() -> None:
 
     assert _phase(bootstrap) is BootstrapPhase.UNINITIALIZED
     assert bootstrap.rejection(ApplicationOperation.INITIALIZE) is None
+    assert bootstrap.rejection(ApplicationOperation.WORKSPACE_TRUST) is None
     assert bootstrap.rejection(ApplicationOperation.SKILL_LIST) is None
     assert bootstrap.rejection(ApplicationOperation.SKILL_INSTALL) is None
     assert bootstrap.rejection(ApplicationOperation.SKILL_REMOVE) is None
@@ -81,6 +82,12 @@ def test_bootstrap_admission_is_one_closed_phase_table() -> None:
             message="Server not ready",
             diagnostic_code="server_not_ready",
         )
+    )
+    assert bootstrap.rejection(
+        ApplicationOperation.WORKSPACE_TRUST
+    ) == BootstrapRejection(
+        message="Manage workspace trust before initialization in a separate session",
+        diagnostic_code="trust_management_requires_uninitialized",
     )
     assert bootstrap.rejection(ApplicationOperation.SKILL_LIST) == BootstrapRejection(
         message="Skill package management is only available before initialization",
@@ -116,6 +123,7 @@ def test_preinitialize_skill_management_blocks_initialize_and_other_mutations() 
         diagnostic_code="preinitialize_operation_in_progress",
     )
     assert bootstrap.rejection(ApplicationOperation.INITIALIZE) == expected
+    assert bootstrap.rejection(ApplicationOperation.WORKSPACE_TRUST) == expected
     assert bootstrap.rejection(ApplicationOperation.SKILL_LIST) == expected
     with pytest.raises(RuntimeError, match="pre-initialize operation"):
         bootstrap.begin_initialize()

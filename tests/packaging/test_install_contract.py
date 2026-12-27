@@ -14,9 +14,10 @@ def test_shell_installer_has_safe_supported_host_contract() -> None:
 
     assert source.startswith("#!/bin/sh\nset -eu\n")
     for required in {
-        'VERSION="1.3.1"',
+        'VERSION="1.4.0"',
         'UV_VERSION="0.11.28"',
         'NODE_VERSION="22.23.1"',
+        '[ "$STAGED_NODE_VERSION" = "$NODE_VERSION" ]',
         "releases/download/v$VERSION",
         "AWESOME_INSTALL_CANDIDATE",
         "AWESOME_INSTALL_CANDIDATE_ASSET_BASE",
@@ -71,6 +72,12 @@ def test_shell_installer_has_safe_supported_host_contract() -> None:
     )
     assert 'rm -rf "$INSTALL_ROOT/app"' not in source
     assert source.count('export PATH="$HOME/.local/bin:$PATH"') == 1
+    assert "tui/dist/cli/install-probe.js" in source
+    assert (
+        source.index('probe_staged_core "$STAGE"')
+        < source.index('echo "validated"')
+        < source.index('commit_staged_install "$STAGED_APP"')
+    )
     assert "uv-install.sh" not in source
 
 
@@ -85,9 +92,10 @@ def test_windows_installer_has_safe_supported_host_contract() -> None:
     source = (ROOT / "install.ps1").read_text(encoding="utf-8")
 
     for required in {
-        '$Version = "1.3.1"',
+        '$Version = "1.4.0"',
         '$UvVersion = "0.11.28"',
         '$NodeVersion = "22.23.1"',
+        "$StagedNodeVersion -ne $NodeVersion",
         "releases/download/v$Version",
         "AWESOME_INSTALL_CANDIDATE",
         "AWESOME_INSTALL_CANDIDATE_ASSET_BASE",
@@ -152,6 +160,12 @@ def test_windows_installer_has_safe_supported_host_contract() -> None:
     assert "PROCESSOR_ARCHITECTURE" not in source
     assert "[Environment]::OSVersion" not in source
     assert "uv-install.ps1" not in source
+    assert r"tui\dist\cli\install-probe.js" in source
+    assert (
+        source.index("Assert-StagedCore -Stage $Stage")
+        < source.index('Write-Output "validated"')
+        < source.index("Invoke-InstallTransaction `")
+    )
 
 
 def test_windows_installer_parses_in_powershell() -> None:

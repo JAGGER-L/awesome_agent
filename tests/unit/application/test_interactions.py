@@ -8,11 +8,28 @@ from awesome_agent.application.interactions import (
     InteractionCoordinator,
     InteractionDecision,
     InteractionKind,
+    TurnExecutionClock,
     full_access_confirmation_choices,
     recovery_decision_choices,
     state_reset_choices,
     tool_approval_choices,
 )
+
+
+def test_turn_clock_excludes_overlapping_waits_and_resumes_after_cancel() -> None:
+    now = 10.0
+    clock = TurnExecutionClock(lambda: now)
+    now += 2
+    with pytest.raises(asyncio.CancelledError), clock.approval_wait():
+        now += 10
+        with clock.approval_wait():
+            now += 20
+            assert clock() == 2
+        now += 30
+        raise asyncio.CancelledError
+    now += 3
+    assert clock() == 5
+    assert TurnExecutionClock(lambda: now)() == 0
 
 
 @pytest.mark.asyncio
@@ -52,13 +69,15 @@ async def test_create_file_interaction_is_structured_and_resolves_once() -> None
     assert coordinator.pending is None
 
 
-@pytest.mark.parametrize("capability", ["workspace.delete", "shell.execute"])
-def test_delete_and_shell_approval_never_offer_thread_write_grant(
+@pytest.mark.parametrize(
+    "capability", ["workspace.delete", "shell.execute", "mcp.invoke", "memory.write"]
+)
+def test_high_impact_approval_defaults_to_deny_and_never_offers_thread_grants(
     capability: str,
 ) -> None:
     assert [choice.decision for choice in tool_approval_choices(capability)] == [
-        InteractionDecision.ALLOW_ONCE,
         InteractionDecision.DENY,
+        InteractionDecision.ALLOW_ONCE,
     ]
 
 
@@ -89,8 +108,8 @@ def test_state_reset_choices_are_explicit_and_can_be_validated_without_resolving
     )
 
     assert [choice.label for choice in pending.choices] == [
-        "Reset local state and continue",
         "Exit",
+        "Reset local state and continue",
     ]
     assert coordinator.allows(pending.id, InteractionDecision.RESET_STATE) is True
     assert coordinator.allows(pending.id, InteractionDecision.TRUST) is False

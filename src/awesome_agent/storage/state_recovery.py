@@ -5,7 +5,10 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from awesome_agent.storage.database import initialize_application_database
+from awesome_agent.storage.database import (
+    initialize_application_database,
+    is_fresh_application_database,
+)
 from awesome_agent.storage.state_lease import StateLease, StateLeaseMode
 
 
@@ -16,13 +19,14 @@ class StateResetError(RuntimeError):
         self.path = path
 
 
-def reset_local_state(lease: StateLease) -> None:
+def reset_local_state(lease: StateLease) -> Path | None:
+    """Commit a validated replacement and report any retired directory left behind."""
     home, state_dir = _validated_boundary(lease)
     application_db = state_dir / "application.db"
 
     if not state_dir.exists():
         _initialize_fresh_state(state_dir, application_db)
-        return
+        return None
 
     staging = home / f".state-reset-{uuid4().hex}"
     try:
@@ -39,11 +43,13 @@ def reset_local_state(lease: StateLease) -> None:
             state_dir,
         ) from error
 
+    # The new database is authoritative. Cleanup can fail after deleting any
+    # subset of the old files, so staging is no longer a rollback source.
     try:
         shutil.rmtree(staging)
-    except OSError as error:
-        _restore_original_state(state_dir, staging)
-        raise StateResetError("state_cleanup_failed", state_dir) from error
+    except OSError:
+        return staging
+    return None
 
 
 def _validated_boundary(lease: StateLease) -> tuple[Path, Path]:
@@ -60,9 +66,11 @@ def _validated_boundary(lease: StateLease) -> tuple[Path, Path]:
 
 
 def _initialize_fresh_state(state_dir: Path, application_db: Path) -> None:
+    state_dir.mkdir(parents=False, exist_ok=False)
     try:
-        state_dir.mkdir(parents=False, exist_ok=False)
         initialize_application_database(application_db)
+        if not is_fresh_application_database(application_db):
+            raise StateResetError("fresh_state_validation_failed", state_dir)
     except Exception:
         if state_dir.exists():
             shutil.rmtree(state_dir)
@@ -71,9 +79,8 @@ def _initialize_fresh_state(state_dir: Path, application_db: Path) -> None:
 
 def _restore_original_state(state_dir: Path, staging: Path) -> None:
     try:
-        if state_dir.exists():
-            shutil.rmtree(state_dir)
-        if staging.exists():
-            os.rename(staging, state_dir)
+        if state_dir.exists() or state_dir.is_symlink() or not staging.is_dir():
+            raise StateResetError("state_rollback_failed", state_dir)
+        os.rename(staging, state_dir)
     except OSError as error:
         raise StateResetError("state_rollback_failed", state_dir) from error

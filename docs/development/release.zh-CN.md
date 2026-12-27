@@ -61,6 +61,9 @@ launcher 都替换完成后，才通过删除 `.install-transaction` 提交。`a
 选择新的 semantic version。不要复用已有 Git tag 或 GitHub Release 版本。
 
 1. 将 `VERSION` 更新为准确的 `MAJOR.MINOR.PATCH` 加一个换行。
+   生成协议样例前运行 `uv sync --locked --extra memory --dev`。
+   可编辑安装的 Core 从包元数据读取产品版本。uv 的缓存键包含 `pyproject.toml`
+   和 `VERSION`，因此在已有开发环境中仅修改版本号也会刷新元数据。
 2. 同步 TUI 管理的副本：
 
    ```powershell
@@ -172,9 +175,22 @@ Verifier 检查：
 - `uv pip check`、Core import 与 console entry point；
 - 在全新 home 与 workspace 中运行已安装 wheel 的 Protocol v5 生命周期：
   `initialize` -> workspace trust -> `application.getState` -> `shutdown`；
-- TUI package/version/entry point；
+- TUI 入口、版本和私有安装探针
+- 在含空格和中文的路径中运行候选安装器生成的 Core 启动脚本，用安装了 wheel 的
+  验证环境和解压的 TUI 再握手一次，并拒绝信任
 - Schema 8 bootstrap、floor-7 线性 `7 -> 8` Thread-lineage migration 的数据保留与
   rollback 证据、不兼容状态分类、独占 reset 所有权，以及保留 config、Skills 与 Memory。
+
+安装器在版本检查之后、重命名现有应用之前运行同一探针。Node 进程只收到允许列表内的
+环境变量，使用临时用户目录和空工作区。私有入口核对暂存脚本路径、产品版本和协议版本，
+要求收到 `trust_required`，针对该交互发送 `deny`，核对拒绝确认与关停响应，并要求
+进程以 0 退出。握手和退出共用 20 秒时限。失败时，进程适配器请求终止子进程树。
+检查无需凭据或模型服务。缺少探针、启动脚本异常或检查超时均会阻止替换。
+
+验证器先核对标记范围内的脚本生成函数和探针函数与所审查的版本一致，再单独运行这两项函数。
+验证器使用安装了 wheel 的隔离环境，
+实际安装器会下载私有运行时。每种支持的主机还要测试已备齐依赖的断网暂存目录、
+脚本故障与卡住、保留旧版本、二次安装和最终位置的公开启动器。
 
 验证必须在 build wheel 和解压后的 payload 上运行。Fallback 到 editable checkout 会证明
 错误的 artifact，因此会被拒绝。

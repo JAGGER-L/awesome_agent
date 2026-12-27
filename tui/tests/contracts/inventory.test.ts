@@ -21,6 +21,7 @@ describe("protocol inventory", () => {
   it("contains the complete product method inventory", () => {
     expect(methodNames).toEqual([
       "initialize",
+      "workspace.trust",
       "skill.list",
       "skill.install",
       "skill.remove",

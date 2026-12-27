@@ -1,10 +1,10 @@
 # CLI 与键盘参考
 
-公共 `awesome` 可执行文件提供 Ink 终端界面、headless 单 Turn 模式和本地 User Skill
+公共 `awesome` 可执行文件提供 Ink 终端界面、headless 单 Turn 模式、工作区信任管理和本地 User Skill
 包管理。官方安装器打包了
 私有 Node.js 22.23.1
 runtime，因此使用安装器的用户不需要预装 Node。从源码运行或直接安装 npm 包，需要
-Node.js 22.23.1 或更高版本。Ink 界面还需要交互式 stdin 和 stdout；`awesome run` 和不需要
+Node.js 22.23.1 或更高版本。Ink 界面还需要交互式 stdin 和 stdout；`awesome run`、`awesome trust` 和不需要
 提示确认的 `awesome skills` 命令是受支持的非交互界面。客户端会通过其启动环境发现并启动
 一个私有 `awesome-core` 进程；Core 执行所有模型、状态、工具和 Skill 包操作。
 
@@ -13,6 +13,8 @@ Node.js 22.23.1 或更高版本。Ink 界面还需要交互式 stdin 和 stdout�
 ```text
 Usage: awesome [--continue | --resume [thread_id]]
        awesome run <prompt> [--new | --thread <id>] [options]
+       awesome trust status
+       awesome trust revoke <workspace_key>
        awesome skills list
        awesome skills install <local-directory-or-zip> [--replace]
        awesome skills remove <name> [--yes]
@@ -27,10 +29,15 @@ Headless run options:
   --new                  Create a new thread (default)
   --thread <id>          Run in the selected existing thread
   --format <text|json>   Select final output format (default: text)
-  --trust-workspace      Trust this workspace for the current startup flow
+  --trust-workspace      Persist trust for this canonical path across sessions
   --permission-mode <request_approval|accept_edits|full_access>
                          Select the process-local permission mode
   --allow-network        Declare network intent for this process only
+
+Workspace trust:
+  status                 Show the current canonical path, key and saved trust
+  revoke <workspace_key> Remove trust here only. Close active sessions first.
+                         History, credentials and extension settings remain.
 
 Skill management:
   list                   List installed User Skills
@@ -48,6 +55,8 @@ Skill management:
 | `awesome --resume <thread_id>` | 恢复一个精确或可接受缩写的 Thread ID。 |
 | `awesome run "<prompt>"` | 在新 Thread 中运行一个 Turn，并打印最终回答。 |
 | `awesome run "<prompt>" --thread <id>` | 在精确指定的现有 Thread 中运行一个 Turn。 |
+| `awesome trust status` | 查看启动目录的规范路径、工作区键和已保存的信任状态。 |
+| `awesome trust revoke <workspace_key>` | 使用完整工作区键，仅撤回当前目录的信任。 |
 | `awesome skills list` | 按名称列出有效的已安装 User Skill 包。 |
 | `awesome skills install <path>` | 校验、stage 本地目录或 ZIP，再通过 no-replace rename 发布。 |
 | `awesome skills install <path> --replace` | 通过可恢复的 quarantine 事务替换已安装包。 |
@@ -55,7 +64,12 @@ Skill management:
 | `awesome -V`、`awesome --version` | 打印数字产品版本并退出。 |
 | `awesome -h`、`awesome --help` | 打印帮助并退出。 |
 
-交互启动 flag 不能组合。Headless 选项只在 `run` 后有效；`--new` 与 `--thread` 互斥。
+交互启动选项在任何顺序下都不能组合。单独使用 `--resume` 会打开选择器。
+显式指定的 ID 或前缀最多 128 个字符，不能全为空白，首个非空白字符不能是短横线。
+Core 负责匹配完整 ID 或唯一前缀。例如，`awesome --resume --help` 会在启动 Core 前
+以退出码 2 退出。
+
+Headless 选项只在 `run` 后有效。`--new` 与 `--thread` 互斥。
 不接受其他公共启动 flag。未知或格式错误的参数会把同一份 usage 契约写入 stderr，并以
 退出码 2 退出。`skills list`、`skills install` 和 `skills remove --yes` 不要求 TTY。
 删除时若没有 `--yes`，则要求交互式 stdin 并默认为 No；非交互调用缺少 `--yes` 时会在启动
@@ -63,6 +77,17 @@ Core 前被拒绝。
 
 启动目录就是 Workspace。允许普通输入之前，会先解决信任、本地状态兼容性和 Core/TUI
 protocol 兼容性。见[文件与状态](files-and-state.zh-CN.md)和 [Protocol v5](protocol.zh-CN.md)。
+
+## 查看或撤回信任
+
+在项目目录执行 `awesome trust status`，核对规范路径。信任会跨会话保存，非交互式
+`--trust-workspace` 也一样。关闭正在使用这个目录的会话，再复制状态中给出的完整
+`awesome trust revoke <workspace_key>` 命令，以完整工作区键确认目标。缩写、其他目录的键和
+`--yes` 均不能授权撤回。
+
+两条命令都不需要 TTY，执行后退出，不激活工作区。存在活跃会话或数据库不兼容时，撤回会被阻止。
+重复撤回显示 “Not trusted”。下次启动重新询问信任。历史、凭据、变更日志和扩展设置保留。
+非交互式执行需要信任但未重新授权时退出码为 3。
 
 ## 本地 Skill 包管理
 
@@ -118,6 +143,11 @@ awesome run "Apply the reviewed fix" --permission-mode accept_edits
 现有 Thread。启动过程复用交互界面的同一套 trust、状态预检、配置、Thread/Turn 生命周期、
 私有 Core 和 Application facade，不会创建第二套 runtime 或公共远程 API。
 
+请从上次 `--format json` 的输出取出完整 `thread_id`，例如保存到变量 `id` 后使用
+`awesome run "Continue" --thread "$id"`。交互式 `--resume` 允许唯一前缀，
+`run --thread` 遇到唯一前缀或不存在的 Thread 则以 1 退出。前缀有多个匹配时需要选择，
+以 3 退出。以上情况均不会更改权限或提交 Turn，且 stdout 为空。
+
 `--trust-workspace` 接受规范启动 Workspace 的信任提示。如果没有该 flag，所需的信任或
 其他任何未解决启动 interaction 会以退出码 3 退出。`--permission-mode` 为选中的 Thread
 请求三种正常模式之一。`full_access` 这个拼写本身就是本次 headless 进程对警告的显式确认；
@@ -128,11 +158,14 @@ awesome run "Apply the reviewed fix" --permission-mode accept_edits
 解析为 `allow_once`。它本身不会启用 Web，不能创建 Thread grant 或处理其他 interaction，
 也绝不能绕过硬拒绝。
 
+断流、长度截断、内容过滤或缺失结束帧时，即使 Turn 中已有可见文字，也以退出码 1 结束，
+stdout 为空。到达预算上限后禁用工具生成的完整总结仍然可以成功。
+
 使用 `--format text` 时，stdout 只包含持久化的最终 assistant 文本，后跟一个换行符。
 使用 `--format json` 时，stdout 只包含一行紧凑 JSON 文档，后跟一个换行符：
 
 ```json
-{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":null,"usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
+{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":"completed","usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
 ```
 
 该 JSON 文档独立于 Protocol v5 进行版本管理。Version 2 新增有序 `citations` 数组和
@@ -199,7 +232,7 @@ Turn 上下文。它们不会改变启动工作目录。
 - Enter 执行选中命令一次。
 - Escape 关闭命令列表，不改变草稿。
 - Picker 以及 Trust、Approval、Auth、Secret、Recovery 和 Fatal 界面显示时独占输入。
-  Up/Down 选择，Enter 确认，Escape 根据该界面取消或拒绝。
+  Up/Down 选择，Enter 确认，Escape 根据该界面取消或拒绝。恢复面板的 Escape 仅打开退出选项，默认返回恢复面板。
 - Ctrl+O 切换所有有界、可展开详情，包括 Thinking、工具序列、诊断、Diff、Undo 和 Redo
   输出。
 
@@ -224,8 +257,9 @@ Thread 或写入 transcript 历史。Composer 为空时，Up 会先召回最新�
 
 ## 终端与进程失败
 
-Node 早于 22 时，CLI 会在启动前退出。交互启动还要求两个 terminal stream 都是 TTY；
-`awesome run` 不要求。Core 丢失、格式错误的 NDJSON、protocol 或版本不兼容，以及意外 UI
+CLI 在启动 Core 前要求 Node.js 稳定版至少为 22.23.1。`--version` 与 `--help` 在此检查前处理。
+交互启动还要求标准输入和输出都是 TTY。`awesome run` 支持管道。
+Core 丢失、格式错误的 NDJSON、protocol 或版本不兼容，以及意外 UI
 exception 都会产生 fatal 界面。请求级产品
 错误仍是 transcript feedback，不会伪装成进程失败。
 

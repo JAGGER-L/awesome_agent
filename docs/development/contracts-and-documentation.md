@@ -117,21 +117,12 @@ old same-version component from handshaking.
 ## Command contract
 
 `CommandName` and `COMMAND_OWNERS` in `application/commands.py` are runtime
-authority. The current catalog has 22 Application commands and four Ink-local
-commands:
-
-```text
-Application:
-  new rename resume context compact auth model thinking workspace
-  diff undo redo tools skills mcp web memory status usage doctor config permissions
-
-Ink:
-  help theme copy quit
-```
-
-The full syntax and behavior live in the
-[Slash Command reference](../reference/commands.md). Do not maintain a second
-manual registry in contributor docs.
+authority. Keep both owner tables in the
+[Slash Command reference](../reference/commands.md) aligned with that mapping.
+`tests/structural/test_markdown_links.py` checks each language against the
+runtime inventory. It rejects missing, duplicate, unknown and misplaced
+commands. Subcommand tables describe syntax separately. Keep contributor
+guides linked to the reference to avoid maintaining another command list.
 
 For a command change, verify:
 
@@ -347,7 +338,10 @@ tradeoffs, and source/test maps.
 
 ## Documentation validation
 
-Run repository and site contracts:
+Use Node.js 24 for the site checks to match CI. The site requires Node.js
+22.23.4 or newer for Astro. The TUI still supports Node.js 22.23.1.
+
+Run the repository and site checks in order.
 
 ```powershell
 git diff --check

@@ -11,8 +11,11 @@ When the TUI is available, collect:
 ```text
 /status
 /config
-/doctor
 ```
+
+When online checks are appropriate, run `/doctor`. It requests the model
+list from each configured DeepSeek or Kimi service using the selected key.
+For local diagnostics only, use the two commands above.
 
 Also record `awesome --version`, host/architecture, Workspace path, the exact
 command or interaction that failed, and any displayed diagnostic code. For a
@@ -186,10 +189,19 @@ works. Run `/doctor` later for an on-demand validation.
 Deleting a local key does not revoke it at the Provider. Revoke compromised
 credentials in the Provider's own console.
 
+### The context budget is too small
+
+Check `budgets.total_context_tokens` in the file named in the startup message.
+Compare both files if the workspace also sets a limit. Use a total comfortably
+above 36,411, or remove the override to use the default 262,144. Restart after
+editing. At the exact minimum the budget passes validation, but even mandatory
+instructions may still exceed the available input. Keep unfinished Turns
+pending until the configuration is fixed.
+
 ### The effective budget is lower than configured
 
 The selected model context limit can cap the total context. A trusted Workspace
-can also lower, but never raise, user Turn budgets. Use `/context` for the
+can also lower, but never raise, user Turn budgets. Use `/context details` for the
 effective input limit and `/usage` for consumption; compare both user and
 Workspace configuration.
 
@@ -304,12 +316,20 @@ Abort is listed first; Retry may repeat remaining side effects. Inspect affected
 files and external targets before deciding. Awesome never transparently replays
 an uncertain call.
 
+To defer, press Esc and choose **Exit and decide next time**. Esc again
+returns to the recovery choices. Neither shortcut sends Abort.
+
 ### Awesome asks to reset local state
 
 Review the confirmation panel. **Reset local state and continue** removes local
 conversations, Workspace trust, checkpoints, and undo history. It preserves
 API keys, configuration, Skills, and Local or Cloud Memory settings. Choose
-Exit or press Escape to leave state unchanged.
+Exit (the default) or press Escape to leave state unchanged.
+
+A `state_cleanup_pending` warning means the reset succeeded but old private data
+may remain in the named directory under Awesome home. Keep it private and
+review it separately. Do not restore that directory as a complete backup or
+repeat the reset.
 
 If another Session uses the state, close it and retry. State created by a newer
 Awesome version requires an upgrade and is never reset by an older binary.

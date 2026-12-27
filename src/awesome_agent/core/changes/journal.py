@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from pathlib import Path
 
 from awesome_agent.core.changes.errors import (
     ChangeBlobCorrupt,
@@ -157,15 +158,38 @@ class ChangeJournal:
                 "ChangeSet has an unresolved pending mutation."
             )
 
+    @staticmethod
+    def _check_baselines(
+        change_set: ChangeSet, targets: tuple[BoundFileMutation, ...]
+    ) -> None:
+        previous = {Path(change.path): change for change in change_set.files}
+        for target in targets:
+            path = normalize_workspace_relative(target.relative_path)
+            prior = previous.get(path)
+            before = target.before
+            if prior is not None and (
+                prior.path != path.as_posix()
+                or not prior.matches_after(
+                    snapshot_digest(before),
+                    before.node_type if before is not None else None,
+                    before.mode if before is not None else None,
+                )
+            ):
+                raise MutationTargetChanged(
+                    "Path changed after the last edit. Review it in a new Turn."
+                )
+
     async def preflight_batch(
         self,
         *,
         change_set_id: str,
         additional_nodes: int,
         additional_bytes: int,
+        targets: tuple[BoundFileMutation, ...] = (),
     ) -> None:
         change_set = await self._open(change_set_id)
         await self._ensure_no_pending(change_set_id)
+        self._check_baselines(change_set, targets)
         if additional_nodes < 0 or additional_bytes < 0:
             raise ValueError("Capacity additions cannot be negative.")
         if len(change_set.files) + additional_nodes > MAX_CHANGESET_FILES:
@@ -187,6 +211,7 @@ class ChangeJournal:
         before = target.before
         if before is None and intended_after is None:
             raise ChangeLifecycleError("Mutation has no before or after state.")
+        self._check_baselines(change_set, (target,))
         self._preflight(change_set, before, intended_after)
 
         before_blob = (

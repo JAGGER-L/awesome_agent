@@ -140,6 +140,9 @@ class RaisingGraph(FakeGraph):
 
 
 class FakeCheckpoints:
+    async def checkpoint_turn_ids(self) -> None:
+        return None
+
     def __init__(self) -> None:
         self.deleted: list[str] = []
         self.state: AgentState | None = None
@@ -156,6 +159,9 @@ class FakeCheckpoints:
 
 
 class MappingCheckpoints:
+    async def checkpoint_turn_ids(self) -> frozenset[str]:
+        return frozenset(self.states).difference(self.deleted)
+
     def __init__(self, states: dict[str, AgentState]) -> None:
         self.states = states
         self.deleted: list[str] = []

@@ -25,6 +25,8 @@ from awesome_agent.application.contracts import (
     SkillPackageSummary,
     SkillRemoveRequest,
     SkillRemoveResult,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
 )
 from awesome_agent.application.errors import ApplicationFailure
 from awesome_agent.application.facade import (
@@ -59,6 +61,7 @@ from awesome_agent.storage import ApplicationSQLiteUnavailable
 
 METHODS = {
     "initialize",
+    "workspace_trust",
     "list_skills",
     "install_skill",
     "remove_skill",
@@ -89,6 +92,17 @@ class Backend:
             session_id="session_1",
             workspace=WorkspacePresentation(display_path="C:\\workspace"),
             capabilities=("turns", "commands"),
+        )
+
+    async def manage_workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> WorkspaceTrustResult:
+        self.calls.append(("workspace.trust", request))
+        return WorkspaceTrustResult(
+            workspace_key="ws_" + "a" * 32,
+            canonical_path="C:\\workspace",
+            trusted=False,
+            revoked=False,
         )
 
     async def list_skill_packages(self) -> SkillListResult:
@@ -551,6 +565,7 @@ async def test_facade_routes_only_closed_operation_names_through_middleware() ->
             return await next_call(invocation)
 
     facade = LocalApplication(backend, middleware=(Recorder(),))
+    await facade.workspace_trust(WorkspaceTrustRequest(action="status"))
     await facade.list_skills()
     await facade.install_skill(
         SkillInstallRequest(source_path="C:\\private\\skill", replace=False)

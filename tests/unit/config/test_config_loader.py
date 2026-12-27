@@ -235,6 +235,52 @@ def test_user_yaml_rejects_non_native_scalar_types(
     assert raised.value.code == "configuration_invalid"
 
 
+@pytest.mark.parametrize(
+    "disabled", ["[review_api]", "[review-api, review-api]", "[yes]", "[null]", "[1]"]
+)
+@pytest.mark.parametrize("level", ["user", "workspace"])
+def test_invalid_disabled_skill_names_give_scoped_migration_guidance(
+    tmp_path: Path,
+    disabled: str,
+    level: str,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    home.mkdir()
+    (workspace / ".awesome").mkdir(parents=True)
+    path = (home if level == "user" else workspace / ".awesome") / "config.yaml"
+    data = f"version: 1\nskills:\n  disabled: {disabled}\n"
+    path.write_text(data, encoding="utf-8")
+    with pytest.raises(ConfigurationInvalid, match=r"skills\.disabled") as caught:
+        load_config_sources(
+            paths=AwesomePaths.from_home(home),
+            workspace=workspace,
+            workspace_trusted=True,
+            environ={},
+        )
+    assert caught.value.code == "configuration_invalid"
+    assert disabled not in str(caught.value)
+    assert path.read_text(encoding="utf-8") == data
+
+
+def test_hyphenated_skill_names_do_not_change_mcp_id_grammar(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text(
+        'version: 1\nskills:\n  disabled: ["yes", review-api]\n'
+        "mcp_servers:\n  - id: review_api\n    command: local\n",
+        encoding="utf-8",
+    )
+    loaded = load_config_sources(
+        paths=AwesomePaths.from_home(home),
+        workspace=tmp_path,
+        workspace_trusted=False,
+        environ={},
+    )
+    assert loaded.user.skills.disabled == ("yes", "review-api")
+    assert loaded.user.mcp_servers[0].id == "review_api"
+
+
 def test_native_yaml_scalars_enums_and_lists_remain_supported(tmp_path: Path) -> None:
     home = tmp_path / "home"
     workspace = tmp_path / "workspace"

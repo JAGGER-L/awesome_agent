@@ -1,9 +1,8 @@
 import { Box, Text, useBoxMetrics, type DOMElement } from "ink";
 import { useRef } from "react";
 
-import { graphemes } from "../composer/graphemes.js";
 import type { ComposerState } from "../composer/model.js";
-import { displayWidth } from "../composer/viewport.js";
+import { splitAtColumn } from "../layout/width.js";
 import { useTheme } from "./theme.js";
 import { useComposerCursor } from "./use-composer-cursor.js";
 
@@ -68,17 +67,8 @@ function splitVisibleAtCursor(
   cursorColumn: number,
 ): readonly [string, string] {
   const row = rows[cursorRow] ?? "";
-  let width = 0;
-  let offset = 0;
-  for (const part of graphemes(row)) {
-    if (width >= cursorColumn) break;
-    width += displayWidth(part);
-    offset += part.length;
-  }
+  const [before, after] = splitAtColumn(row, cursorColumn);
   const beforeRows = rows.slice(0, cursorRow);
   const afterRows = rows.slice(cursorRow + 1);
-  return [
-    [...beforeRows, row.slice(0, offset)].join("\n"),
-    [row.slice(offset), ...afterRows].join("\n"),
-  ];
+  return [[...beforeRows, before].join("\n"), [after, ...afterRows].join("\n")];
 }

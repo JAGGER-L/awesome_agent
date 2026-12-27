@@ -104,7 +104,12 @@ class PermissionPolicy:
 
     def evaluate(self, request: PolicyRequest) -> PolicyDecision:
         capability = str(request.capability)
-        if capability in {"memory.read", "memory.write"}:
+        if capability == "memory.write":
+            return PolicyDecision(
+                PolicyAction.ASK,
+                "Each local memory change requires one-time approval.",
+            )
+        if capability == "memory.read":
             return PolicyDecision(
                 PolicyAction.ALLOW,
                 "Built-in memory operations are governed by memory policy.",

@@ -1,17 +1,13 @@
 import type { BoxMetrics, CursorPosition, DOMElement } from "ink";
 import { useEffect, useInsertionEffect, type RefObject } from "react";
 
-import { graphemes } from "../composer/graphemes.js";
-import { displayWidth } from "../composer/viewport.js";
+import { terminalDisplayWidth } from "../layout/width.js";
 import { adaptInkCursorPosition } from "./cursor/ink-cursor-bridge.js";
 import { useTerminalFrameMetrics } from "./cursor/terminal-frame-metrics.js";
 
 const COMPOSER_CONTENT_OFFSET = 2;
 const COMPOSER_PROMPT = "❯ ";
-const COMPOSER_PROMPT_WIDTH = graphemes(COMPOSER_PROMPT).reduce(
-  (width, grapheme) => width + displayWidth(grapheme),
-  0,
-);
+const COMPOSER_PROMPT_WIDTH = terminalDisplayWidth(COMPOSER_PROMPT);
 
 export interface ComposerCursorPositionOptions {
   readonly active: boolean;

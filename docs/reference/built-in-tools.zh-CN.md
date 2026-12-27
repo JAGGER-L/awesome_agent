@@ -198,6 +198,9 @@ Journal 捕获，因此 `/diff`、`/undo`、crash reconciliation 和审计看到
 
 零个匹配返回 `not_found`。`replace_all: false` 时多个匹配返回 `conflict`；工具不会猜测模型
 指的是哪一次出现。
+构造替换结果前，Awesome 会按 UTF-8 字节数核对原文与结果快照能否放入 ChangeSet 剩余容量，
+相同快照只计一次。超限返回 `execution_failed`，不会写入变更意图或修改文件。
+请将变更拆小，分多个 Turn 执行。
 
 ### `delete`
 
@@ -218,6 +221,11 @@ Journal 捕获，因此 `/diff`、`/undo`、crash reconciliation 和审计看到
 ## Shell 执行：`execute`
 
 从经过验证的 Workspace 目录运行 host-shell 命令。
+
+需要审批时，请核对相对工作区的目录、超时时间和带引号的命令。Ink 会转义控制字符。
+按左右键逐页查看完整目标，Home / End 跳至首页或末页，上下键切换决定。
+直接按 Enter 默认拒绝。活动预览最多 2,000 个字符，过长时以省略号结尾。
+执行器收到的命令保持完整。目录提示无法完整展示时，启动前即拒绝调用。
 
 | 参数 | 类型 | 默认值 | 限制/语义 |
 | --- | --- | --- | --- |
@@ -256,6 +264,12 @@ Runner 对 spawn、process wait、process-tree termination、graceful/force kill
 Tool Executor 总外层期限是该值加十秒清理预算。因此，有效的 45 秒命令不会被普通 30 秒工具
 限制截断。内层 timeout 会报告带执行 metadata 的 `timeout`；外层期限只是后端未履行契约时
 的最后保障。
+
+工具成功返回时，进程的 `exit_code` 仍可能非零。对于 Agent 调用，模型收到一个 JSON 对象，
+包含该退出码、`timed_out`、分别脱敏的 `stdout` 和 `stderr`，以及 `stdout_truncated`
+和 `stderr_truncated`。截断标记同时覆盖捕获上限和 JSON 的 30,000 字符上限。
+Runner 超时会返回工具错误，退出状态未知，不提供部分输出。只有命令的实际结果符合
+成功条件才能报告验证通过。直接命令保留原有文本和单独的状态行。
 
 Execute observation 会在 runner 启动前立即记录。参数错误、policy hard-denial 和权限拒绝
 不会生成 observation；spawn/backend failure、timeout 和取消则会保守记录不可逆尝试可能
@@ -320,6 +334,11 @@ once 或当前 Thread allow。审批完成后，任一工具才会消耗同一�
 `/web off`，以及退出时都会清除 Thread grant。两个工具都是 `non_replayable`，因此不确定
 崩溃后的 recovery 默认 Abort。
 
+每次获准的搜索或抓取都会先在本地 Turn 预留一次额度，再调用提供商。拒绝不消耗额度。
+预留后中断时，即使请求未抵达服务也可能消耗一次。恢复时保留已预留额度，显式 Retry
+仍需新的额度并按正常权限检查。计数仅代表本地预留。旧版本未完成的 Turn 只能依据已保存
+的计数，无法确认未记录的请求是否已发送。有疑问时请选择 Abort。
+
 每条 Search result 和 Fetch response 都会获得稳定的 Turn-local source ID（`S1`、`S2`……），
 并按 URL 去重。模型使用 `[[S1]]` 引用。未知 ID 只显示为文本而不生成链接，并产生 warning。
 Web 返回来源但最终回答没有使用任何来源时，finalization 会附加有界 Sources 区域并发出
@@ -348,11 +367,10 @@ mode 控制模型可见性与硬准入。
 
 ## Local Memory 工具
 
-这些工具仅在 `memory.local_file_memory` 为 true 时出现。其自定义 `memory.read`/
-`memory.write` capability 服从 Memory policy；它们不使用三行 Workspace 权限，也不弹出
-prompt。修改型工具 description 告诉模型，只有当前用户明确请求时才可调用，但 runtime 不会
-对对话进行语义分类以证明该请求。Runtime 强制执行的是匹配的受信任 Workspace、Agent 来源、
-活动 Turn、有效内容和最后观察到的 compare-and-swap hash。
+这些工具仅在 `memory.local_file_memory` 为 true 时出现。`memory.read` 免审批。
+每次 `memory.write` 都需要新的单次批准，包括 Full access。工具说明要求用户明确提出修改。
+运行时检查匹配的受信任 Workspace、Agent 来源、活动 Turn、内容策略与最后观察到的哈希。
+审批会展示范围和已筛查的变更，不能整条 Thread 授权或自动重放。
 
 | 工具 | 参数 |
 | --- | --- |

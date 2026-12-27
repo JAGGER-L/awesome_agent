@@ -1,22 +1,37 @@
 import { Box, Text } from "ink";
 
 import type { ChangeDelta } from "../../transcript/model.js";
-import { terminalDisplayWidth } from "../../layout/width.js";
+import { visibleControls } from "../../layout/literal.js";
+import { padColumns, terminalDisplayWidth } from "../../layout/width.js";
 import { ExpandableDetails } from "../results/index.js";
 import { useTheme } from "../theme.js";
 
 export function ChangeSummary({
   changes,
+  lifecycle,
+  unlinkedId,
   expanded,
   width,
 }: {
   readonly changes: readonly ChangeDelta[];
+  readonly lifecycle?: string;
+  readonly unlinkedId?: string;
   readonly expanded: boolean;
   readonly width: number;
 }) {
   const theme = useTheme();
+  const occurrences = new Map<string, number>();
+  const rows = changes.map((change) => {
+    const occurrence = (occurrences.get(change.path) ?? 0) + 1;
+    occurrences.set(change.path, occurrence);
+    return {
+      key: `${occurrence}:${change.path}`,
+      change,
+      path: visibleControls(change.path),
+    };
+  });
   const pathWidth = Math.min(
-    Math.max(0, ...changes.map((change) => terminalDisplayWidth(change.path))),
+    Math.max(0, ...rows.map((row) => terminalDisplayWidth(row.path))),
     Math.max(1, width - 28),
   );
   return (
@@ -24,16 +39,32 @@ export function ChangeSummary({
       expanded={expanded}
       summary={
         <Text color={theme.secondary}>
-          ◇ {formatChangeCount(changes)} changed
+          ◇{" "}
+          {changes.length === 0
+            ? "No recorded file changes"
+            : formatChangeCount(changes)}{" "}
+          {changes.length === 0
+            ? null
+            : lifecycle === "undone"
+              ? "undone"
+              : lifecycle === "open"
+                ? "pending"
+                : "changed"}
+          {unlinkedId && (
+            <Text color={theme.warning}>
+              {" "}
+              · No linked tool activity · /diff {visibleControls(unlinkedId)}
+            </Text>
+          )}
         </Text>
       }
     >
       <Box flexDirection="column">
-        {changes.map((change) => (
-          <Box key={`${change.kind}:${change.path}`}>
+        {rows.map(({ change, path, key }) => (
+          <Box key={key}>
             <Text color={theme.muted}>
               {"  "}
-              {padPath(change.path, pathWidth)} {"  "}
+              {padColumns(path, pathWidth)} {"  "}
             </Text>
             <ChangeDetail change={change} />
           </Box>
@@ -44,6 +75,9 @@ export function ChangeSummary({
 }
 
 export function formatChangeCount(changes: readonly ChangeDelta[]): string {
+  const paths = new Set(changes.map((change) => change.path));
+  if (paths.size < changes.length)
+    return `${changes.length} segments · ${countLabel(paths.size, "path")}`;
   const files = changes.filter(
     (change) => change.kind === "text_file" || change.kind === "binary_file",
   ).length;
@@ -86,8 +120,4 @@ function ChangeDetail({ change }: { readonly change: ChangeDelta }) {
 function countLabel(count: number, singular: string): string | undefined {
   if (count === 0) return undefined;
   return `${count} ${singular}${count === 1 ? "" : "s"}`;
-}
-
-function padPath(path: string, width: number): string {
-  return path + " ".repeat(Math.max(0, width - terminalDisplayWidth(path)));
 }

@@ -71,6 +71,11 @@ export interface OperationProjection {
   readonly id: string;
   readonly status: "active" | "completed" | "failed" | "cancelled";
   readonly turn?: TurnProjection;
+  readonly direct_tool?: {
+    readonly call_id: string;
+    readonly thread_id: string;
+    readonly finished: boolean;
+  };
 }
 
 export interface FatalState {

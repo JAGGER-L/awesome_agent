@@ -4,7 +4,7 @@ Awesome 的 Ink 进程与其唯一的 Python Core 子进程通过私有 stdio �
 JSON-RPC 2.0 通信。该 protocol 是内部组件边界，不是远程 API：它没有网络 listener、
 authentication scheme、compatibility proxy，也不承诺第三方客户端可以独立混用不同版本。
 
-Protocol 版本 **5** 与精确的已安装产品版本配对。当前仓库产品版本是 **1.3.1**。Event
+Protocol 版本 **5** 与精确的已安装产品版本配对。当前仓库产品版本是 **1.4.0**。Event
 envelope 有独立版本 **1**。两个 contract identifier 都来自
 `contract-versions.json`；产品值仍来自 `VERSION`。
 
@@ -87,7 +87,7 @@ phase；它会查询 Application admission，并把拒绝转换为既有握手�
   "params": {
     "protocol_version": 5,
     "client_name": "awesome",
-    "client_version": "1.3.1"
+    "client_version": "1.4.0"
   }
 }
 ```
@@ -112,9 +112,9 @@ Host 绝不会通过解析序列化 result payload 来推进 readiness；类型�
 结果会先更新 Application；该路径属于 Protocol v5 wire contract。
 
 Ready 前，普通 request 会收到 JSON-RPC `-32002`，diagnostic 为 `server_not_initialized` 或
-`server_not_ready`。有意保留的例外是 `skill.list`、`skill.install` 与 `skill.remove`：三者都
+`server_not_ready`。例外包括 `workspace.trust`、`skill.list`、`skill.install` 与 `skill.remove`，四者都
 只在 Application 恰好处于 `UNINITIALIZED` 时准入。Application 会为请求保留一个互斥的
-pre-initialize transition；该 transition 活动期间，另一个 Skill 包请求或 `initialize` 会收到
+pre-initialize transition；该 transition 活动期间，另一个初始化前管理请求或 `initialize` 会收到
 `preinitialize_operation_in_progress`。请求完成不会调用 `initialize`，也不会推进 bootstrap
 phase；Application 仍处于 `UNINITIALIZED`。
 
@@ -125,6 +125,11 @@ Session 所持有的不可变 catalog。Initialize 运行期间，第二次 init
 `initialization_in_progress`。等待期间允许匹配 bootstrap 的 `interaction.respond`。
 `operation.cancel` 和 `shutdown` 是紧急 control，在 ready 前仍然允许。
 
+开始初始化后，`workspace.trust` 会收到 `trust_management_requires_uninitialized`。
+status 不接受额外参数。revoke 要求当前工作区完整键（`ws_` 加 32 位小写十六进制字符）。
+其他工作区的键、缺失键、显式 null、多余字段和尝试授予信任都会被拒绝。
+返回值描述执行后的状态，仅当本次确实移除信任时 `revoked` 为 true。
+
 ## Method catalog
 
 所有 method result 都使用下文说明的 `ApplicationResult<T>` envelope。长度是 JSON 解码后的
@@ -133,6 +138,7 @@ Unicode string 长度。
 | Method | 严格 params | 成功 value |
 | --- | --- | --- |
 | `initialize` | `protocol_version`；1–128 的 `client_name`；1–64 的 `client_version` | `InitializeResult` |
+| `workspace.trust` | `{ "action": "status" }` 或 `{ "action": "revoke", "workspace_key": string }` | 当前 `workspace_key`、`canonical_path`（1–32,768 个字符）及布尔值 `trusted`、`revoked` |
 | `skill.list` | `{}` | `{ "skills": [{ "name": string, "description": string }] }`；最多 512 个唯一且按名称排序的条目 |
 | `skill.install` | 1–4,096 的 `source_path`，不得有首尾空白、NUL、CR 或 LF；可选严格 Boolean `replace`，默认 false | `{ "name": string, "status": "installed" | "replaced" }`；name 是规范名称 |
 | `skill.remove` | 匹配 `[a-z][a-z0-9-]{0,63}` 的规范 `name` | `{ "name": string, "status": "removed" }` |
@@ -200,7 +206,7 @@ page，直到编码结果符合 900 KiB 预算，并为被省略的条目保留 
 
 Assistant entry metadata 包含有序 `citations` 数组。每个严格 source 包含 `id`（`S1...`）、
 有界单行 `title` 与绝对 HTTPS `url`；一个 Turn 内 ID 连续且 URL 唯一。Turn budget 和 usage
-还包含非负 `web_requests`，其配置硬上限为八。
+还包含非负 `web_requests`，其配置硬上限为八。用量统计发送前的本地预留次数，包含中断后送达状态未知的预留。
 
 ### Turn 与 direct 准入
 
@@ -214,6 +220,12 @@ hard-deny、process、Change Journal 和审计边界。它们刻意不使用 Thr
 `!` 输入是显式用户权限，Direct Operation 会获得独立的 Full-access permission session。
 
 ### `command.execute`
+
+普通 `context` 结果保留 `categories`、`total_tokens`（清单估算）和 `budget_tokens`（配置总量）。
+仅当 `context` 带唯一参数 `details` 时才返回 `context_details`，分别表示当前输入上限和最近保留的
+快照。缺失的快照或覆盖信息保持未知。文件预览最多八项，每项只含过滤后的相对路径（最长
+160 字符）、估算及截断标志。`compact` 的覆盖位置未变且模型调用数为零表示没有新候选。
+成功生成摘要时，每次重试均计入 `usage.model_calls`。
 
 Params 是封闭的 `CommandIntent`：
 
@@ -267,6 +279,8 @@ transport 的最终字节检查会返回 `result_too_large`，而不是发送无
 时，可能返回明确 save-unverified 重试的确认路径，而被 Provider 拒绝的 key 不会保存。对于
 `mem0` 与 `tavily`，Core 不执行远程凭据验证，会保存任何本地有效输入；无效 key 只会在
 之后的 Mem0 或 Web 操作到达服务时失败。
+本地保存 Mem0 和 Tavily 密钥时返回 `configured`，诊断码为 `credential_saved_unverified`。
+模型凭据经明确同意在未验证时保存也使用此诊断码。远端校验成功后保存返回 `credential_saved`。
 
 只有 Core 能报告已选择的 credential source 时，result 才包含 `source`。成功保存后通常为
 `awesome`；invalid、save-unverified confirmation 或 delete 结果可能没有已选择 source，此时

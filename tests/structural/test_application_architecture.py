@@ -1,9 +1,16 @@
+import ast
 from pathlib import Path
 from typing import Any, cast
 
+from awesome_agent.application import command_results
 from awesome_agent.application import composition as application_composition
+from awesome_agent.application.change_evidence import ChangeEvidence
 from awesome_agent.application.command_results import ThreadTransitionSnapshot
-from awesome_agent.application.commands import COMMAND_OWNERS, CommandOwner
+from awesome_agent.application.commands import (
+    COMMAND_OWNERS,
+    CommandIntent,
+    CommandOwner,
+)
 
 
 def test_local_application_is_the_surface_facing_facade() -> None:
@@ -32,15 +39,46 @@ def test_dispatcher_inventory_is_complete_and_composition_only_wires_it() -> Non
     core_commands = {
         name for name, owner in COMMAND_OWNERS.items() if owner is not CommandOwner.INK
     }
-    composition = Path("src/awesome_agent/application/composition.py").read_text(
+    assert len(core_commands) == 26
+    # Check the actual dependencies, including aliases for result factories.
+    # Runtime admission may still report a missing selection or invalid budget.
+    bindings = vars(application_composition)
+    forbidden = {
+        name
+        for name, obj in bindings.items()
+        if obj is command_results
+        or (
+            getattr(obj, "__module__", None) == command_results.__name__
+            and obj is not command_results.error
+            and obj is not command_results.CommandOutcome
+        )
+    }
+    assert not forbidden
+
+    source = Path("src/awesome_agent/application/composition.py").read_text(
         encoding="utf-8"
     )
-
-    assert len(core_commands) == 26
-    assert "return await runtime.command_dispatcher.dispatch(intent)" in composition
-    assert "CommandResult(" not in composition
-    assert "CommandInteractionResult(" not in composition
-    assert "CommandError(" not in composition
+    for function in ast.walk(ast.parse(source)):
+        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        intents = {
+            arg.arg
+            for arg in (
+                *function.args.posonlyargs,
+                *function.args.args,
+                *function.args.kwonlyargs,
+            )
+            if isinstance(arg.annotation, ast.Name)
+            and bindings.get(arg.annotation.id) is CommandIntent
+        }
+        if intents:
+            assert not any(
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in intents
+                and node.attr in CommandIntent.model_fields
+                for node in ast.walk(function)
+            ), f"{function.name} interprets a command in composition"
 
 
 def test_slash_commands_have_no_hidden_turn_submission_path() -> None:
@@ -125,15 +163,18 @@ def test_workspace_runtime_is_one_immutable_service_graph_snapshot() -> None:
         "mem0_session",
         "mcp",
         "change_scope",
-        "change_store",
-        "change_analyzer",
+        "change_evidence",
         "change_operations",
         "workspace_branch",
         "workspace_instruction_snapshot",
+        "context_budget_diagnostic",
         "web_available",
         "web_diagnostic_code",
         "resources",
     )
+    projection = ChangeEvidence
+    assert cast(Any, projection).__dataclass_params__.frozen is True
+    assert tuple(projection.__slots__) == ("store", "analyzer", "workspace_key")
     assert not hasattr(application_composition, "_ACTIVATION_STATE_FIELDS")
     assert "runtime = self._require_runtime()" in composition
     assert "candidate = await self._build_workspace_runtime" in composition

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { CLI_HELP } from "../../src/cli/args.js";
 import { CoreSpawnError } from "../../src/core/errors.js";
 import {
   clearCurrentInkFrame,
@@ -125,6 +126,17 @@ function harness(overrides: Partial<CliDependencies> = {}) {
   const stderr: string[] = [];
   const surface = {
     request: vi.fn(async (method: string, params: Record<string, unknown>) => {
+      if (method === "workspace.trust") {
+        return {
+          ok: true,
+          value: {
+            workspace_key: `ws_${"a".repeat(32)}`,
+            canonical_path: "E:\\project\u001b[31m",
+            trusted: params.action === "status",
+            revoked: params.action === "revoke",
+          },
+        };
+      }
       if (method === "skill.list") {
         return { ok: true, value: { skills: [] } };
       }
@@ -152,7 +164,7 @@ function harness(overrides: Partial<CliDependencies> = {}) {
     argv: [],
     cwd: () => "E:\\workspace",
     env: {},
-    nodeVersion: "22.18.0",
+    nodeVersion: "22.23.1",
     stdinIsTTY: true,
     stdoutIsTTY: true,
     stdoutColorDepth: 24,
@@ -228,7 +240,7 @@ describe("runCli", () => {
   ])("prints only the product version for %s without starting Core", async (flag) => {
     const value = harness({ argv: [flag] });
     await expect(runCli(value.dependencies)).resolves.toBe(0);
-    expect(value.stdout.join("")).toBe("1.3.1\n");
+    expect(value.stdout.join("")).toBe("1.4.0\n");
     expect(value.dependencies.startSurface).not.toHaveBeenCalled();
   });
 
@@ -245,6 +257,23 @@ describe("runCli", () => {
     await expect(runCli(value.dependencies)).resolves.toBe(0);
     expect(value.stdout.join("")).toContain("Usage: awesome");
     expect(value.dependencies.startSurface).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["--continue", "--resume"],
+    ["--resume", "--continue"],
+    ["--resume", "--help"],
+    ["--resume", "-V"],
+    ["--resume", "--unknown"],
+    ["--resume", "  "],
+    ["--resume", "a".repeat(129)],
+  ])("rejects %s %s before starting a session", async (...argv) => {
+    const value = harness({ argv });
+    await expect(runCli(value.dependencies)).resolves.toBe(2);
+    expect(value.stdout.join("")).toBe("");
+    expect(value.stderr.join("")).toBe(`${CLI_HELP.trimEnd()}\n`);
+    expect(value.dependencies.startSurface).not.toHaveBeenCalled();
+    expect(value.dependencies.startApplication).not.toHaveBeenCalled();
   });
 
   it("rejects version with extra arguments before starting Core", async () => {
@@ -341,6 +370,46 @@ describe("runCli", () => {
     expect(value.dependencies.renderApplication).not.toHaveBeenCalled();
     expect(value.surface.close).toHaveBeenCalledOnce();
     expect(value.stdout.join("")).toBe("durable answer\n");
+  });
+
+  it.each([
+    "status",
+    "revoke",
+  ])("manages trust with %s before initialization and exits", async (action) => {
+    const key = `ws_${"a".repeat(32)}`;
+    const value = harness({
+      argv: ["trust", action, ...(action === "status" ? [] : [key])],
+      stdinIsTTY: false,
+      stdoutIsTTY: false,
+    });
+    expect(await runCli(value.dependencies)).toBe(0);
+    expect(value.dependencies.startApplication).not.toHaveBeenCalled();
+    expect(value.surface.request).toHaveBeenCalledWith(
+      "workspace.trust",
+      action === "status" ? { action } : { action, workspace_key: key },
+    );
+    expect(value.surface.close).toHaveBeenCalledOnce();
+    const output = value.stdout.join("");
+    expect(output).toContain(
+      action === "status" ? `awesome trust revoke ${key}` : "Trust revoked",
+    );
+    expect(output).toContain("E:");
+    expect(output).not.toContain("\u001b");
+    expect(value.stderr).toEqual([]);
+  });
+
+  it.each([
+    ["trust"],
+    ["trust", "status", "extra"],
+    ["trust", "revoke"],
+    ["trust", "revoke", "ws_a"],
+    ["trust", "revoke", "--yes"],
+  ])("rejects unconfirmed trust management %s", async (...argv) => {
+    const value = harness({ argv });
+    expect(await runCli(value.dependencies)).toBe(2);
+    expect(value.dependencies.startSurface).not.toHaveBeenCalled();
+    expect(value.stderr.join("")).toContain("canonical path");
+    expect(value.stderr.join("")).toContain("awesome trust revoke");
   });
 
   it("runs Skills list before initialize without requiring a TTY or Ink", async () => {
@@ -572,10 +641,14 @@ describe("runCli", () => {
     ).resolves.toBe(false);
   });
 
-  it("rejects Node versions older than 22", async () => {
-    const value = harness({ nodeVersion: "20.19.0" });
+  it.each([
+    "20.19.0",
+    "22.0.0",
+    "22.23.0",
+  ])("rejects Node %s before starting Core", async (nodeVersion) => {
+    const value = harness({ nodeVersion });
     await expect(runCli(value.dependencies)).resolves.toBe(2);
-    expect(value.stderr.join("")).toContain("Node.js 22 or newer");
+    expect(value.stderr.join("")).toContain("Node.js 22.23.1 or newer");
     expect(value.dependencies.startSurface).not.toHaveBeenCalled();
   });
 

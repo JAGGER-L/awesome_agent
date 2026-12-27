@@ -131,15 +131,22 @@ Tavily key 只接受本地格式/存储验证，不经远程检查就会保存�
 | --- | ---: | ---: | --- |
 | `model_calls` | 32 | 1–256 | 一个 Turn 中的 Provider 调用，适用时包括 compression/distillation 调用 |
 | `tool_calls` | 64 | 1–512 | 一个 Turn 中的工具调用 |
-| `provider_retries` | 2 | 0–6 | 第一次 Provider 尝试之后的重试 |
+| `provider_retries` | 2 | 0–6 | 一个 Turn 内生成、压缩与记忆提炼共享的额外尝试次数 |
 | `compressions` | 2 | 0–10 | 一个 Turn 中的上下文 compression pass |
 | `active_execution_seconds` | 1,800 | 1–21,600 | 一个 Turn 的活动前台执行时间 |
-| `total_context_tokens` | 262,144 | 任意正整数 | 在 model profile 和 input allocation 进一步降低前，请求的总上下文预算 |
+| `total_context_tokens` | 262,144 | 正整数，还须通过下方分配检查 | 在 model profile 和 input allocation 进一步降低前，请求的总上下文预算 |
 | `web_requests` | 8 | 0–8 | 一个 Turn 预留的 Web 请求上限；Workspace 只能降低它 |
 
 预算是 circuit breaker，不是目标。Turn 可能在远低于预算时完成。`total_context_tokens` 还会
 再次受已选 model profile 限制；Context Builder 会先预留 output/headroom，再分配有效输入。
-Provider 重试不会导致非幂等工具重复执行。
+Provider 重试不会导致非幂等工具重复执行。每次重试也占用一次 `model_calls`。设为
+`provider_retries: 0` 时每个请求只尝试一次，受管 SDK 客户端关闭内部重试。模型凭据校验
+独立发送一次请求，默认超时 10 秒，另为关闭客户端预留最多 5 秒。
+
+按当前模型和预留规则，合并后的总量至少为 36,411，输入和压缩阈值才能同时为正。
+输出最多预留 32,768，安全余量为总量的 10% 向下取整。最低值只留下两个输入 token。
+实际任务还需要容纳指令、工具和用户输入。检查失败时可继续诊断，模型任务、
+`/compact`、`/retry` 和恢复面板的 Retry 暂停，原配置保持不变。
 
 ### `web`
 
@@ -174,13 +181,14 @@ Awesome 通常会在首次启用 cloud Memory 时创建 `mem0_user_id`。它刻�
 
 ### `skills`
 
-`skills.disabled` 是一个唯一名称列表，每个名称匹配 `[a-z][a-z0-9_-]{0,63}`。禁用名称
+`skills.disabled` 是一个唯一名称列表，每个名称匹配 `[a-z][a-z0-9-]{0,63}`。禁用名称
 适用于 Workspace、User 和 Bundled 来源。如果 User 与 Workspace 文档都禁用了 Skills，
 有效集合是二者的并集。见 [Skills](../extensions/skills.zh-CN.md)。
 
-当前存在一处语法不匹配：配置接受 `_`，但可发现和可选择的 Skill 名称只允许小写字母、
-数字和 `-`。因此，包含 `_` 的禁用条目是有效配置，却无法匹配任何实际 Skill。请使用连字符
-名称；对齐这些 validator 是一项运行时契约加固任务。
+发现、安装、选择和移除均使用同一名称规则。像 `"yes"` 这样的名称需加引号。
+旧配置的 `skills.disabled` 项含 `_` 时会停止加载并返回 `configuration_invalid`。
+请先核对 `SKILL.md` 中的真实名称，再手动修正对应的用户或工作区列表并重启。
+系统不会自动改名。MCP 服务器 ID 仍允许下划线。
 
 ### `mcp_servers`
 

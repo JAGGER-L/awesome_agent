@@ -5,7 +5,7 @@
       "name": "initialize.ready",
       "params": {
         "client_name": "awesome",
-        "client_version": "1.3.1",
+        "client_version": "1.4.0",
         "protocol_version": 5
       },
       "result": {
@@ -18,7 +18,7 @@
             "web",
             "citations"
           ],
-          "product_version": "1.3.1",
+          "product_version": "1.4.0",
           "protocol_version": 5,
           "session_id": "session_11111111111111111111111111111111",
           "status": "ready",
@@ -34,7 +34,7 @@
       "name": "initialize.state_reset_required",
       "params": {
         "client_name": "awesome",
-        "client_version": "1.3.1",
+        "client_version": "1.4.0",
         "protocol_version": 5
       },
       "result": {
@@ -48,13 +48,46 @@
             "citations"
           ],
           "interaction_id": "interaction_state_reset",
-          "product_version": "1.3.1",
+          "product_version": "1.4.0",
           "protocol_version": 5,
           "session_id": "session_11111111111111111111111111111111",
           "status": "state_reset_required",
           "workspace": {
             "display_path": "C:\\workspace"
           }
+        }
+      }
+    },
+    {
+      "method": "workspace.trust",
+      "name": "workspace.trust.status",
+      "params": {
+        "action": "status"
+      },
+      "result": {
+        "ok": true,
+        "value": {
+          "canonical_path": "C:\\workspace",
+          "revoked": false,
+          "trusted": true,
+          "workspace_key": "ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "method": "workspace.trust",
+      "name": "workspace.trust.revoke",
+      "params": {
+        "action": "revoke",
+        "workspace_key": "ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "result": {
+        "ok": true,
+        "value": {
+          "canonical_path": "C:\\workspace",
+          "revoked": true,
+          "trusted": false,
+          "workspace_key": "ws_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         }
       }
     },
@@ -502,7 +535,7 @@
               "thread_display_id": "thread_11111111",
               "thread_id": "thread_11111111111111111111111111111111",
               "thread_title": "Fixture Thread",
-              "version": "1.3.1",
+              "version": "1.4.0",
               "workspace_path": "C:\\workspace"
             }
           }
@@ -521,7 +554,7 @@
       "result": {
         "ok": true,
         "value": {
-          "code": "credential_saved",
+          "code": "credential_saved_unverified",
           "provider": "tavily",
           "source": "awesome",
           "status": "configured"

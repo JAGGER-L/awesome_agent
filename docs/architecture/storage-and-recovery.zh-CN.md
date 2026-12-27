@@ -176,7 +176,15 @@ typed state-reset confirmation
   -> continue to workspace trust
 ```
 
-如果全新初始化失败，Storage 会恢复原目录。Reset 会移除 trust、conversation、checkpoint
+默认选中 Exit。仅在重置时，Storage 在内存中用同一份建库语句创建空白参照库。
+在同一个只读事务中，系统核验新库版本，逐项比对表和索引，确认各表为空，
+并运行 SQLite `quick_check(1)`。存量库和迁移后的库沿用原有预检。
+新库初始化或校验失败时，若原路径仍空闲，Storage 会恢复原目录。
+原路径被其他操作占用时，系统会停止回滚并保留两个目录。
+
+新库校验成功后即为正式状态。清理失败时，`state_cleanup_pending` 警告会标出旧目录名。
+残留可能不完整，Awesome 不会把它覆盖回新库，也不会按通配符清理其他目录。
+Reset 会移除 trust、conversation、checkpoint
 和 Change Journal 历史；它保留 `state` 外的所有路径。
 
 原子替换描述的是规范文件系统 namespace，而不是撤销不配合协议的 OS handle。在 Windows
@@ -319,17 +327,41 @@ JSON journal 绝不包含 secret。配套 backup 保存之前 `.env` 的精确�
 
 ## 恢复决策
 
-Coordinator 会对未完成 Turn 分类：
+激活期间，候选运行时持有两种工作区租约，在恢复 Turn 或发布运行时之前执行一次
+变更日志调和。检查点适配器向 SQLite saver 最多请求 16 页，每页九条记录，
+只收集 Turn ID，跳过对图通道和待处理写入内容的反序列化。如果满页的最后一个
+检查点 ID 由多个 Turn 共用，下一页会重读这整组记录。只有完整清单可以缩小
+终态清理范围。超过页数上限、游标无法推进或元数据无法解码时，按当前工作区的
+终态 ID 逐个核对。发生解码错误时，只有独立读取成功才允许这样回退。
+无需访问 saver 私有表，也不增加持久化标记。
+
+Application 查询只取 Thread ID、Turn ID 和状态。即使 saver 为空，也会包含所有
+进行中的 Turn。只有这些轮次需要读取完整 Thread 进行校验。清理终态残留前会再次
+查询对应的检查点，清单本身不能授权删除。
+
+Coordinator 处理以下情形。
 
 - 已完成且有效的图状态：完成产品持久化并删除 checkpoint；
 - 有效未完成状态：提供或执行有界 resume 流程；
 - 不确定的文件修改、`execute`、MCP 或 Web 边界：要求显式 Abort/Retry，并把 Abort 放在
   首位；
 - 缺失、损坏、不一致或不可恢复状态：以稳定诊断标记失败；
-- 属于已终态 Turn 的 checkpoint：移除残留 checkpoint。
+- 属于已终态 Turn 的可读 checkpoint：移除残留 checkpoint。
+
+只有独立读取成功后，才将 saver 的解码异常隔离到单条记录。未完成 Turn 的
+checkpoint 无法解码时，该轮以 `checkpoint_corrupt` 失败，保留原始数据。
+已终态的轮次不会重放。`checkpoint_cleanup_pending` 提醒清理未完成，重启时会再检查。
+数据库 I/O 出错或独立读取失败时会阻止激活，返回可重试的 `state_unavailable`。
+请检查磁盘空间、访问权限和文件锁，随后重启。不要删除状态目录。
 
 打开 Thread 并不隐含 Retry。重放不确定的文件修改、shell、MCP 或 Web 调用可能复制副作用，
 因此选择必须绑定到该 Thread 和 Turn，并显式作出。
+
+恢复提示和历史按工作区、Thread 和 Turn 查找日志，包含写入意图中断后留下的空集合。
+没有关联审计的变更摘要不带 `operation_id`。直接操作仍须匹配工具审计。
+恢复预览限制长度，展示记录的生命周期和部分脱敏路径。同一 Turn 可以有多个集合，
+关联到集合或审计都不能证明待处理调用已经完成。待处理变更与磁盘内容冲突时，
+启动返回 `recovery_required`，保留待处理记录和冲突内容。
 
 ## Change Journal 持久性
 

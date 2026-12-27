@@ -4,6 +4,7 @@ from typing import Never, cast
 
 from pydantic import BaseModel, Field
 
+from awesome_agent.core.skill_names import SKILL_NAME_PATTERN
 from awesome_agent.core.tools import (
     ExpectedToolFailure,
     ToolArguments,
@@ -48,11 +49,11 @@ _SKILL_FAILURES = {
 
 
 class LoadSkillArguments(ToolArguments):
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
 
 
 class ReadSkillResourceArguments(ToolArguments):
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     relative_path: str = Field(min_length=1, max_length=2_000)
 
 

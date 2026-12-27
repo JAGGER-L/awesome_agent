@@ -161,6 +161,8 @@ def _tui_dist_files(root: Path) -> tuple[Path, ...]:
     entry = dist / "cli" / "index.js"
     if not entry.is_file():
         raise BundleError("compiled TUI entry is missing")
+    if not (dist / "cli" / "install-probe.js").is_file():
+        raise BundleError("compiled TUI installation probe is missing")
     files = tuple(sorted(path for path in dist.rglob("*") if path.is_file()))
     if not files:
         raise BundleError("compiled TUI output is missing")

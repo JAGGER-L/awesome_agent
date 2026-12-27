@@ -59,6 +59,7 @@ describe("awesome package", () => {
       expect(files).toContain("README.md");
       expect(files).toContain("LICENSE");
       expect(files).toContain("dist/cli/index.js");
+      expect(files).toContain("dist/cli/install-probe.js");
       expect(files.some((path) => path.startsWith("src/"))).toBe(false);
       expect(files.some((path) => path.startsWith("tests/"))).toBe(false);
       expect(files.some((path) => path.includes("node_modules"))).toBe(false);
@@ -98,7 +99,7 @@ describe("awesome package", () => {
         license: string;
       };
       expect(installedPackage).toMatchObject({
-        version: "1.3.1",
+        version: "1.4.0",
         type: "module",
         bin: { awesome: "dist/cli/index.js" },
         license: "MIT",
@@ -132,7 +133,7 @@ describe("awesome package", () => {
               timeoutMs: CLI_TIMEOUT_MS,
             });
       expect(version.status, version.stderr).toBe(0);
-      expect(version.stdout).toBe("1.3.1\n");
+      expect(version.stdout).toBe("1.4.0\n");
     },
     TEST_TIMEOUT_MS,
   );

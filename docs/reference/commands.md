@@ -15,8 +15,8 @@ a model conversation message.
 | `/fork [turn_id]` | zero or one Turn ID | Materialize and select an independent Thread through one terminal Turn. |
 | `/retry [turn_id]` | zero or one Turn ID | Materialize a fork before one terminal Turn and freshly execute its request. |
 | `/search <query> [thread_id]` | one query token (quote multiple words), then optional exact result ID | Search this Workspace, open a picker, or resume the selected matching Thread. |
-| `/context` | no arguments | Show the latest active context categories, realized token count, and budget. |
-| `/compact` | no arguments | Build and persist a new conversation summary now. |
+| `/context [details]` | optional `details` | Show category estimates for the latest retained context manifest and the configured total. Details show the snapshot Turn, input limits, omissions and up to eight explicit paths. |
+| `/compact` | no arguments | Summarize eligible history before the latest four completed Turns. With no new candidates, coverage stays unchanged and zero calls are reported. |
 | `/auth [deepseek\|kimi\|mem0\|tavily]` | zero or one service in normal use | Select and manage Environment or Awesome API-key sources through pickers. |
 | `/model [deepseek\|kimi]` | zero or one Provider in normal use | Choose a Provider/model; update this Thread and the user default. |
 | `/thinking [on\|off]` | zero or one value | Show a picker or set future-Turn Thinking on the current Thread. |
@@ -32,8 +32,8 @@ a model conversation message.
 | `/web [on\|off\|status\|revoke]` | zero or one action | Inspect or atomically enable/disable Tavily Web tools, or clear the active Thread's network grant. |
 | `/memory [local ...\|mem0 ...]` | see below | Inspect, enable, search, or mutate Memory. |
 | `/status` | no arguments | Show the selected Thread and runtime status snapshot. |
-| `/usage` | no arguments | Show cumulative observed usage for the selected Thread. |
-| `/doctor` | no arguments | Check configuration, state/checkpoints, workspace instructions, and configured Providers. |
+| `/usage` | no arguments | Show observed Thread totals from Turns. Missing provider token fields may contribute zero. Standalone `/compact` reports its own usage. |
+| `/doctor` | no arguments | Check configuration, state/checkpoints, workspace instructions, and configured DeepSeek/Kimi credentials online. |
 | `/config` | no arguments | Show source categories and credential presence/selection, never secret values. |
 
 `/rename` joins parsed tokens with spaces. Blank titles are rejected. Titles
@@ -109,6 +109,15 @@ SQLite, or checkpoint services are healthy. Application SQLite runs its bounded
 read-only `quick_check` through the process-owned connection, while checkpoint
 readiness is checked through the checkpoint saver. Neither check repairs or
 rewrites state.
+
+By default `/diff`, `/undo` and `/redo` select the most recently created
+Workspace record across Threads. They never search for an eligible record.
+Results and applicable errors include its ID. A reversible empty set can
+change journal status with zero files restored.
+
+An empty `/diff` with a selected ID offers `/diff <previous_id>` when an
+earlier Workspace record exists. The hint never changes the default target.
+`/status` includes sealed Turn records even when the activity is missing.
 
 ## Memory subcommands
 

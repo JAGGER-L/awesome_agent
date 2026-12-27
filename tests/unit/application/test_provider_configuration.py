@@ -2312,6 +2312,7 @@ async def test_mem0_uses_the_same_masked_awesome_credential_flow(
     assert prompt.interaction.provider == "mem0"
     assert saved.source is CredentialSource.AWESOME
     assert sources().provider_credentials.mem0.configured is True
+    assert saved.code == "credential_saved_unverified"
 
 
 @pytest.mark.asyncio
@@ -2387,6 +2388,7 @@ async def test_tavily_auth_owns_environment_and_awesome_credential_lifecycle(
 
     assert added.status is ProviderCredentialSetStatus.CONFIGURED
     assert replaced.status is ProviderCredentialSetStatus.CONFIGURED
+    assert added.code == replaced.code == "credential_saved_unverified"
     assert isinstance(selected_environment, CommandResult)
     assert isinstance(selected_awesome, CommandResult)
     assert deleted.status is ProviderCredentialSetStatus.DELETED
@@ -2499,6 +2501,28 @@ async def test_model_transaction_uses_the_shared_application_clock(
     persisted = (await conversation.read_thread(thread.id)).thread
     assert persisted.created_at == created_at
     assert persisted.updated_at == updated_at
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("providers", [(), ("kimi",), ("deepseek", "kimi")])
+async def test_doctor_only_contacts_model_services_with_selected_credentials(
+    tmp_path: Path, providers: tuple[str, ...]
+) -> None:
+    validator = FakeValidator(CredentialValidationStatus.VALID)
+    keys = {"deepseek": "DEEPSEEK_API_KEY", "kimi": "MOONSHOT_API_KEY"}
+    secret_store = UserSecretStore(tmp_path / "home" / ".env")
+    for provider in providers:
+        secret_store.set(keys[provider], SecretStr(f"doctor-{provider}"))
+    service, _, _ = _service(
+        tmp_path,
+        validator=validator,
+        environ={"MEM0_API_KEY": "local", "TAVILY_API_KEY": "local"},
+    )
+    assert validator.calls == []
+    assert await service.doctor() == {
+        name: "valid" if name in providers else "missing" for name in keys
+    }
+    assert [provider for provider, _ in validator.calls] == list(providers)
 
 
 @pytest.mark.asyncio

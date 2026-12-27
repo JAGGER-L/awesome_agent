@@ -9,8 +9,10 @@ TUI 可用时，收集：
 ```text
 /status
 /config
-/doctor
 ```
+
+可以联网检查时，再运行 `/doctor`。它会使用选中的密钥，分别向已配置的 DeepSeek 或 Kimi 请求模型列表。
+仅需本地排查时使用上面两条命令即可。
 
 同时记录 `awesome --version`、主机/架构、Workspace 路径、失败的精确命令或 interaction，以及界面显示的诊断码。Tool 失败时用 Ctrl+O 展开有界细节。分享前请脱敏项目私有路径和输出；绝不要包含 API Key 或 secret 值。
 Core 启动后，可以按大致 `timestamp` 与 `operation` 在 `<AWESOME_HOME>/logs/application.jsonl` 中定位有界本地记录；分享该记录时，请同时提供这一行的 `correlation_id`。
@@ -123,9 +125,15 @@ Environment 值从启动 Awesome 的进程中捕获；请更改父 shell 并重�
 
 删除本地密钥不会在 Provider 侧吊销它。凭据泄露后应在 Provider 自己的控制台中吊销。
 
+### 上下文预算过小
+
+检查启动提示中所指文件的 `budgets.total_context_tokens`。若工作区也设置了上限，请对照
+两份文件。选择明显高于 36,411 的总量，或删除相应覆盖项恢复默认值 262,144。修改后重启。
+恰好达到最低值时，虽然通过预算检查，强制指令仍可能放不下。修复前可保留待恢复的轮次。
+
 ### 有效预算低于配置值
 
-所选模型的上下文限制可以限制上下文总量。受信 Workspace 也能降低但不能提高用户 Turn 预算。使用 `/context` 检查有效输入上限，使用 `/usage` 检查消耗，并同时比较用户配置和 Workspace 配置。
+所选模型的上下文限制可以限制上下文总量。受信 Workspace 也能降低但不能提高用户 Turn 预算。使用 `/context details` 检查有效输入上限，使用 `/usage` 检查消耗，并同时比较用户配置和 Workspace 配置。
 
 ## Busy、Pending 与取消
 
@@ -191,9 +199,15 @@ Change Journal 为内置文件 mutation 创建快照。shell 执行会记录一�
 MCP 或 Web 调用可能已经执行时，Abort 排在第一位；Retry 可能重复剩余副作用。决定前检查
 受影响文件和外部目标。Awesome 绝不会透明重放结果不确定的调用。
 
+暂时无法判断时，按 Esc 后选择 **Exit and decide next time** 退出。
+再次按 Esc 可回到恢复选择。这两种快捷操作都不会发送 Abort。
+
 ### Awesome 要求重置本地状态
 
-检查确认面板。**Reset local state and continue** 会删除本地会话、Workspace 信任、checkpoint 和 undo 历史，同时保留 API Key、配置、Skills 以及 Local/Cloud Memory 设置。选择 Exit 或按 Escape 可在不更改状态的情况下离开。
+检查确认面板。**Reset local state and continue** 会删除本地会话、Workspace 信任、checkpoint 和 undo 历史，同时保留 API Key、配置、Skills 以及 Local/Cloud Memory 设置。默认选中 Exit。直接按 Enter 或 Escape 可在不更改状态的情况下离开。
+
+`state_cleanup_pending` 表示重置已经成功，但 Awesome 主目录下提示的旧目录可能还含有私人数据。
+请妥善保护并单独检查，不要当作完整备份恢复，也不必再次重置。
 
 如果另一个 Session 正在使用该状态，请关闭后重试。由更新版 Awesome 创建的状态要求升级，旧二进制绝不会重置它。未知、损坏、不可读或锁定的状态会产生诊断，而不会显示破坏性提示。不要手动删除数据目录。
 

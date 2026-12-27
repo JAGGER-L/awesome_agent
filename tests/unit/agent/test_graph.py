@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -43,6 +44,7 @@ from awesome_agent.modeling import (
     ModelUsage,
     ProviderRetrying,
     StopReason,
+    TextDelta,
     ToolCall,
     ToolResultMessage,
     TurnCompleted,
@@ -85,7 +87,7 @@ class FakeExecutor:
         if self._cancel:
             raise asyncio.CancelledError
         if self._consume_network:
-            cast(ToolExecutionContext, context).capability_quotas.consume(
+            await cast(ToolExecutionContext, context).capability_quotas.consume(
                 "network.read"
             )
         if self._results:
@@ -286,6 +288,58 @@ async def _invoke(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("reserved", [False, True])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "timeout",
+        "eof",
+        "context_length",
+        "double",
+        "max_tokens",
+        "content_filter",
+        "unknown",
+        "blank",
+    ],
+)
+async def test_unfinished_stream_never_delivers_partial_text(
+    failure: str, reserved: bool
+) -> None:
+    events: list[GatewayEvent] = [TextDelta(text="partial")]
+    if failure in {"timeout", "context_length"}:
+        events.append(
+            TurnFailed(
+                error=ModelErrorInfo(
+                    code=ModelErrorCode(failure),
+                    message="failed",
+                    retryable=failure == "timeout",
+                    provider="deepseek",
+                )
+            )
+        )
+    elif failure == "double":
+        events.extend([_completed("partial"), _completed("partial")])
+    elif failure == "blank":
+        events = [_completed("   ")]
+    elif failure != "eof":
+        turn = _completed("partial").turn.model_copy(
+            update={"stop_reason": StopReason(failure)}
+        )
+        events.append(TurnCompleted(turn=turn))
+    gateway = FakeGateway((tuple(events),))
+    budget = TurnBudget(model_calls=1 if reserved else 4)
+    result = await _invoke(_runtime(gateway, budget=budget))
+    assert result["final_answer"] is None
+    assert result["termination_reason"] not in {
+        None,
+        "completed",
+        "budget_final_response",
+    }
+    assert len(gateway.requests) == 1
+    assert result["compressions"] == 0
+
+
+@pytest.mark.asyncio
 async def test_final_text_completes_without_tools() -> None:
     gateway = FakeGateway(((_completed("done"),),))
 
@@ -294,6 +348,74 @@ async def test_final_text_completes_without_tools() -> None:
     assert result["final_answer"] == "done"
     assert result["termination_reason"] == "completed"
     assert result["model_calls"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("budget_final", [False, True])
+async def test_request_budget_includes_only_tools_actually_offered(
+    budget_final: bool,
+) -> None:
+    gateway = FakeGateway(((_completed("done"),),))
+    current = UserMessage(content="inspect")
+
+    async def build(state: object) -> PreparedAgentContext:
+        return PreparedAgentContext(
+            messages=(current,),
+            manifest=({},),
+            estimated_input_tokens=estimate_messages((current,)),
+            effective_input_limit=estimate_messages((current,)),
+        )
+
+    runtime = replace(
+        _runtime(gateway, budget=TurnBudget(model_calls=1 if budget_final else 3)),
+        context_builder=build,
+    )
+    result = await _invoke(runtime)
+    if budget_final:
+        assert result["final_answer"] == "done" and gateway.requests[0].tools == ()
+    else:
+        assert not gateway.requests and result["model_calls"] == 0
+        assert result["termination_reason"] == "context_unrecoverable"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("calls", [1, 2])
+async def test_oversized_tool_result_stops_before_more_tools_or_model(
+    calls: int,
+) -> None:
+    batch = tuple(
+        ToolCall(call_id=f"call_{i}", name="read_file", arguments_json="{}")
+        for i in range(calls)
+    )
+    gateway = FakeGateway(
+        ((_completed("", tool_calls=batch),), (_completed("unreachable"),))
+    )
+    executor = FakeExecutor(
+        (
+            ToolResult(
+                call_id="call_0",
+                tool_name="read_file",
+                content="字" * 4_000,
+                status=ToolStatus.SUCCESS,
+            ),
+        )
+    )
+    current = UserMessage(content="inspect")
+
+    async def build(state: object) -> PreparedAgentContext:
+        return PreparedAgentContext(
+            messages=(current,),
+            manifest=({},),
+            estimated_input_tokens=estimate_messages((current,)),
+            effective_input_limit=1000,
+        )
+
+    result = await _invoke(replace(_runtime(gateway, executor), context_builder=build))
+    assert len(executor.requests) == 1
+    assert len(gateway.requests) == 1
+    assert result["termination_reason"] == "context_unrecoverable"
+    assert result["tool_results"][0]["content"] == "字" * 4_000
+    assert result["final_answer"] is None
 
 
 @pytest.mark.asyncio
@@ -543,6 +665,8 @@ async def test_context_compression_preserves_executed_tool_tail_without_replay()
         _runtime(gateway, executor, compressor=compressor),
     )
 
+    # Four model streams, two tools and one attempted compression.
+    assert result["active_execution_seconds"] == pytest.approx(0.07)
     assert [request.call_id for request in executor.requests] == ["call_a", "call_b"]
     retried_messages = gateway.requests[2].messages
     assert [message.role for message in retried_messages[-2:]] == [

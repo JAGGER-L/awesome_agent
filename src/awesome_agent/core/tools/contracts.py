@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 from awesome_agent.core.citations import Citation
 
+MAX_TOOL_CONTENT_CHARS = 30_000
+
 TOOL_NAME_PATTERN = (
     r"^(?:[a-z][a-z0-9_]*|"
     r"mcp\.[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*|"
@@ -135,6 +137,11 @@ class ToolInvocationDescription(BaseModel):
     display_target: str | None = Field(default=None, max_length=2_000)
     approval_operation: str = Field(min_length=1, max_length=128)
     approval_target: str = Field(min_length=1, max_length=8_000)
+    # Local review metadata only. Never include it in a serialized description.
+    approval_preview: str | None = Field(
+        default=None, min_length=1, max_length=600, exclude=True, repr=False
+    )
+    approval_prompt: str | None = Field(default=None, min_length=1, max_length=2_000)
 
 
 class ToolResult(BaseModel):
@@ -143,7 +150,7 @@ class ToolResult(BaseModel):
     call_id: str
     tool_name: str
     status: ToolStatus
-    content: str = Field(max_length=30_000)
+    content: str = Field(max_length=MAX_TOOL_CONTENT_CHARS)
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
     error: ToolError | None = None
     presentation: ToolPresentation | None = None

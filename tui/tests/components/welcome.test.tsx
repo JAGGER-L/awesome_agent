@@ -12,7 +12,7 @@ import { terminalDisplayWidth } from "../../src/layout/width.js";
 import { createSurfaceStore } from "../../src/state/store.js";
 
 const baseProps = {
-  version: "1.3.1",
+  version: "1.4.0",
   workspacePath: "E:\\projects\\awesome",
   thread: { kind: "new" as const },
   model: "deepseek/deepseek-v4-flash",
@@ -63,7 +63,7 @@ describe("Welcome", () => {
 
   it("renders approved Welcome C metadata without a tagline", () => {
     const view = render(<Welcome {...baseProps} width={80} />);
-    expect(view.lastFrame()).toContain("Version      1.3.1");
+    expect(view.lastFrame()).toContain("Version      1.4.0");
     expect(view.lastFrame()).toContain("Workspace    E:\\projects\\awesome");
     expect(view.lastFrame()).toContain("Thread       New thread");
     expect(view.lastFrame()).toContain(
@@ -71,7 +71,8 @@ describe("Welcome", () => {
     );
     expect(view.lastFrame()).toContain("Local memory Off");
     expect(view.lastFrame()).toContain("Cloud memory Off");
-    expect(view.lastFrame()).toContain("Provider     Mem0 Cloud");
+    expect(view.lastFrame()).not.toContain("Mem0 Cloud");
+    expect(view.lastFrame()).not.toContain("Provider     ");
     expect(view.lastFrame()).toContain("Permission   Request approval");
     expect(view.lastFrame()).toContain("/ commands · @ files · ! shell");
     expect(view.lastFrame()).not.toContain("feature/auth");
@@ -92,7 +93,6 @@ describe("Welcome", () => {
       "Thinking",
       "Local memory",
       "Cloud memory",
-      "Provider",
       "Permission",
     ];
     for (let index = 1; index < labels.length; index += 1) {
@@ -157,7 +157,7 @@ describe("Welcome", () => {
     expect(view.lastFrame()).not.toContain("feature/auth");
     expect(view.lastFrame()).toContain("Thinking     On");
     expect(view.lastFrame()).toContain("Local memory On");
-    expect(view.lastFrame()).toContain("Cloud memory On");
+    expect(view.lastFrame()).toContain("Cloud memory On · Mem0 Cloud");
   });
 
   it("shows full access as an explicit welcome mode", () => {

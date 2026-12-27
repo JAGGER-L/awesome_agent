@@ -1,5 +1,6 @@
 import { Text } from "ink";
 
+import { visibleControls } from "../layout/literal.js";
 import { SelectionPanel } from "./interactions/index.js";
 import { useTheme } from "./theme.js";
 
@@ -35,14 +36,18 @@ export function TrustPrompt({
       message={message}
     >
       <Text> </Text>
-      <Text color={theme.brand}>{workspacePath}</Text>
+      <Text color={theme.brand}>{visibleControls(workspacePath)}</Text>
       <Text> </Text>
       <Text>
         Quick safety check: Is this a project you created or one you trust?
       </Text>
       <Text color={theme.muted}>
         Awesome can read, edit, and execute files in this workspace. Review
-        unfamiliar projects before continuing.
+        unfamiliar projects before continuing. Trust is saved for this canonical
+        path across sessions.
+      </Text>
+      <Text color={theme.muted}>
+        Review or revoke later with awesome trust status.
       </Text>
       <Text> </Text>
     </SelectionPanel>

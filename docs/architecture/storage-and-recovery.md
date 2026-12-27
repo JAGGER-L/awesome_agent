@@ -201,7 +201,18 @@ typed state-reset confirmation
   -> continue to workspace trust
 ```
 
-If fresh initialization fails, Storage restores the original directory. Reset
+Exit is selected initially. During reset only, Storage compares the new
+database with a fresh in-memory copy of the bootstrap schema. It checks the
+version, tables and indexes, requires empty tables and runs SQLite
+`quick_check(1)` in the same read transaction. Existing and migrated databases
+keep their normal preflight. A failed initialization or validation restores the
+original directory if its old path remains free. A conflicting occupant blocks
+rollback and both directories are preserved.
+
+Once the new database validates, it is authoritative. Cleanup failure emits
+`state_cleanup_pending` with the retired
+directory name. Its contents may be incomplete. Awesome never restores them
+over the new state or deletes other directories matching a pattern. Reset
 removes trust, conversations, checkpoints, and Change Journal history; it
 preserves every path outside `state`.
 
@@ -371,7 +382,23 @@ power-loss commit across the two user files.
 
 ## Recovery decisions
 
-The coordinator classifies an unfinished Turn:
+During activation the candidate runtime reconciles the Change Journal once,
+under both Workspace leases and before Turn recovery or publication. The
+checkpoint adapter uses at most 16 SQLite saver pages of nine rows each.
+It collects Turn IDs without deserializing channels or pending writes.
+The last checkpoint ID of a full page may occur in multiple Turns. The
+next page includes that entire group. Only a complete inventory can
+narrow terminal cleanup. A page limit, a cursor that cannot advance or
+unreadable metadata triggers per-Turn checks in the active Workspace.
+A decode error first requires a successful independent read. No private saver tables or
+new persistent flags are needed.
+
+The Application query projects Thread ID, Turn ID and status. It always
+includes every in-progress Turn, even if the saver is empty. Only those
+Turns require their full Thread for validation. Terminal cleanup checks
+the exact checkpoint again and never deletes by inventory alone.
+
+The coordinator handles these cases:
 
 - completed valid graph state: finish product persistence and delete the
   checkpoint;
@@ -380,11 +407,28 @@ The coordinator classifies an unfinished Turn:
   Abort/Retry with Abort first;
 - missing, corrupt, inconsistent, or unrecoverable state: mark failed with a
   stable diagnostic;
-- checkpoint belonging to an already-terminal Turn: remove stale checkpoint.
+- readable checkpoint belonging to an already-terminal Turn: remove the stale checkpoint.
+
+A saver decode error is isolated only after an independent read succeeds.
+An unreadable checkpoint for an unfinished Turn leads to `checkpoint_corrupt`.
+The original bytes are retained. A terminal record is never replayed.
+`checkpoint_cleanup_pending` warns that cleanup could not finish and will
+be checked on restart. Database I/O errors or a failed control read block
+activation with retryable `state_unavailable`. Check disk space, permissions
+and file locks, then restart. Do not delete the state directory.
 
 Retry is never implied by opening a Thread. Replaying an uncertain file
 mutation, shell, MCP, or Web call could duplicate a side effect, so the choice
 is bound to that Thread and Turn and must be made explicitly.
+
+The recovery prompt and history join journal records by Workspace, Thread
+and Turn, including an empty record left by an interrupted intent. An
+unlinked set has no `operation_id` in the existing change summary. Direct
+operations still require a matching activity. The bounded recovery preview
+lists recorded lifecycle and sample paths after redaction. A Turn can own
+several sets. A matching set or activity cannot prove that the pending call
+completed. An unresolved mutation conflict returns `recovery_required` and
+retains the pending record and the conflicting content.
 
 ## Change Journal durability
 

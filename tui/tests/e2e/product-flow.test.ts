@@ -8,6 +8,8 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../../src/app/App.js";
+import { applyCommandEffect } from "../../src/commands/effects.js";
+import { hydrateThreadPage } from "../../src/transcript/hydrate.js";
 import { CommandController } from "../../src/commands/controller.js";
 import { parseInput } from "../../src/commands/parser.js";
 import type { LaunchIntent } from "../../src/cli/args.js";
@@ -164,7 +166,7 @@ describe("networkless candidate product flow", () => {
         resetCurrentFrame,
         width: 80,
         welcome: {
-          version: "1.3.1",
+          version: "1.4.0",
           workspacePath: "E:/awesome",
           thread: { kind: "new" },
           model: "deepseek/deepseek-v4-flash",
@@ -453,7 +455,7 @@ describe("networkless candidate product flow", () => {
         argv: [],
         cwd: () => workspace,
         env: environment,
-        nodeVersion: "22.18.0",
+        nodeVersion: "22.23.1",
         stdinIsTTY: true,
         stdoutIsTTY: true,
         stdoutColorDepth: 24,
@@ -487,13 +489,73 @@ describe("networkless candidate product flow", () => {
               payload: { kind: "model", model },
             });
 
+            const mode = await commands.submit(
+              requiredInput("/permissions accept_edits"),
+              threadId,
+            );
+            expect(mode).toMatchObject({
+              kind: "result",
+              payload: { kind: "permissions", mode: "accept_edits" },
+            });
             const turn = await commands.submit(
-              requiredInput("use tool to inspect @sample.txt"),
+              requiredInput(
+                "use tool to inspect @sample.txt and create an audited change",
+              ),
               threadId,
             );
             expect(turn.kind).toBe("accepted");
             if (turn.kind !== "accepted") throw new Error("turn not accepted");
             await terminal(surface, turn.operation.operation_id);
+            await eventually(() => {
+              const changes = surface.store
+                .getState()
+                .committed_transcript?.filter(
+                  (block) => block.kind === "change",
+                );
+              expect(changes).toMatchObject([
+                {
+                  lifecycle: "applied",
+                  changes: [{ path: "agent-created.txt" }],
+                },
+              ]);
+            });
+            for (const [name, lifecycle] of [
+              ["undo", "undone"],
+              ["redo", "applied"],
+            ] as const) {
+              const change = await commands.submit(
+                requiredInput(`/${name}`),
+                threadId,
+              );
+              if (change.kind !== "result" || change.payload.kind !== "change")
+                throw new Error("Expected restoration result");
+              applyCommandEffect(change.payload, surface.store);
+              const fresh = await surface.request("thread.read", {
+                thread_id: threadId,
+                limit: 50,
+              });
+              if (!fresh.ok) throw new Error(fresh.error.message);
+              expect(fresh.value.change_sets).toMatchObject([
+                {
+                  turn_id: turn.operation.turn_id,
+                  operation_id: turn.operation.operation_id,
+                  lifecycle,
+                },
+              ]);
+              const liveChanges = surface.store
+                .getState()
+                .committed_transcript?.filter(
+                  (block) => block.kind === "change",
+                );
+              expect(liveChanges).toEqual(
+                hydrateThreadPage(fresh.value).blocks.filter(
+                  (block) => block.kind === "change",
+                ),
+              );
+            }
+            expect(
+              await readFile(join(workspace, "agent-created.txt"), "utf8"),
+            ).toBe("tested");
 
             const direct = await commands.submit(
               requiredInput("!echo direct-e2e"),
@@ -503,6 +565,19 @@ describe("networkless candidate product flow", () => {
             if (direct.kind !== "accepted")
               throw new Error("direct not accepted");
             await terminal(surface, direct.operation.operation_id);
+            expect(surface.store.getState().fatal).toBeUndefined();
+            await eventually(() => {
+              const blocks =
+                surface.store.getState().committed_transcript ?? [];
+              expect(
+                blocks.filter((block) => block.kind === "direct_command"),
+              ).toHaveLength(1);
+              expect(
+                blocks
+                  .filter((block) => block.kind === "tools")
+                  .flatMap((block) => block.items.map((tool) => tool.name)),
+              ).toEqual(["read_file", "write_file", "execute"]);
+            });
 
             const status = await commands.submit(
               requiredInput("/status"),
@@ -576,6 +651,21 @@ describe("networkless candidate product flow", () => {
           },
         });
         expect(restarted.store.getState().event_sequence).toBe(0);
+        const blocks = restarted.store.getState().committed_transcript ?? [];
+        expect(
+          blocks.filter((block) => block.kind === "direct_command"),
+        ).toHaveLength(1);
+        expect(
+          blocks
+            .filter((block) => block.kind === "tools")
+            .flatMap((block) => block.items.map((tool) => tool.name)),
+        ).toEqual(["read_file", "write_file", "execute"]);
+        expect(blocks.filter((block) => block.kind === "change")).toMatchObject(
+          [{ lifecycle: "applied", changes: [{ path: "agent-created.txt" }] }],
+        );
+        expect(blocks.filter((block) => block.kind === "error")).toHaveLength(
+          1,
+        );
       } finally {
         await closeSurface(restarted);
       }

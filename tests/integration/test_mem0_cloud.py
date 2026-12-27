@@ -9,7 +9,9 @@ import pytest
 from awesome_agent.agent import PostAnswerFinalizationRequest
 from awesome_agent.application.command_results import (
     CommandError,
+    CommandInteractionResult,
     CommandResult,
+    CommandSelection,
     MemoryMutationCommandPayload,
     MemorySearchCommandPayload,
     MemoryStatusCommandPayload,
@@ -242,6 +244,15 @@ async def test_mem0_commands_recall_write_restart_remove_and_disable(
         state_changes=state_changes,
     )
 
+    menu = await service.memory(
+        CommandIntent(name=CommandName.MEMORY, arguments=("mem0",))
+    )
+    assert isinstance(menu, CommandInteractionResult) and isinstance(
+        menu.interaction, CommandSelection
+    )
+    for detail in ("across workspaces", "automatically", "does not delete"):
+        assert detail in menu.interaction.prompt
+    assert not client.calls
     enabled = await service.memory(
         CommandIntent(name=CommandName.MEMORY, arguments=("mem0", "on")),
     )
@@ -319,6 +330,19 @@ async def test_mem0_commands_recall_write_restart_remove_and_disable(
         client=client,
         mem0_enabled=True,
         state_changes=state_changes,
+    )
+    before = list(client.calls)
+    sensitive = await restarted.memory(
+        CommandIntent(
+            name=CommandName.MEMORY,
+            arguments=("mem0", "search", "api_key=private-marker"),
+        )
+    )
+    assert (
+        isinstance(sensitive, CommandError) and sensitive.code == "mem0_query_filtered"
+    )
+    assert (
+        client.calls == before and "private-marker" not in sensitive.model_dump_json()
     )
     searched = await restarted.memory(
         CommandIntent(

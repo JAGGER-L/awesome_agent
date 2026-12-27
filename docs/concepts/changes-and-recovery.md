@@ -96,6 +96,11 @@ mutation, shell command, MCP call, or Web request, Awesome never transparently
 replays or assumes failure. The user must choose between retrying the remaining
 Turn with that uncertainty visible or aborting it.
 
+Press Esc in a recovery prompt to open exit options. The first choice
+returns to the previous selection. **Exit and decide next time** shuts down
+without responding and keeps the checkpoint for the next startup. For tool
+and Full access prompts, Esc still declines when denial is offered.
+
 Abort marks the unfinished Turn failed without continuing it. It does not roll
 back the filesystem or external systems, and it does not erase Change Journal
 evidence.

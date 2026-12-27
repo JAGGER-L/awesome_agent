@@ -84,6 +84,10 @@ you trust it. Choose Yes only for projects you are comfortable allowing Awesome
 to read and work in. Awesome starts in Request approval mode; use
 `/permissions` to review or change the active Thread's mode.
 
+Trust persists for the canonical directory across sessions, including when
+granted with `--trust-workspace`. Run `awesome trust status` there to review
+the path and get the exact revocation command.
+
 After trust, a plain root `AGENTS.md` is read once as the session's project
 instructions. Unsafe, non-UTF-8, binary, changing, or oversized files are
 ignored as a whole and remain visible as a warning in Welcome, the status line,
@@ -172,8 +176,8 @@ do not disclose sensitive details in a public issue.
 Only trust projects you understand. Review `/diff` before keeping changes, and
 enter credentials only through Awesome's masked `/model` or `/auth` flow. Full
 access is Thread-scoped, applies only to built-in local capabilities, and does
-not disable hard safety denials. MCP and unknown extension capabilities still
-ask every time. None of the permission modes provides an operating-system
+not disable hard safety denials. Agent changes to local Memory, MCP calls and
+unknown extension capabilities still ask every time. None of the permission modes provides an operating-system
 sandbox, and the command circuit breaker is a defense against recognizable
 accidents rather than a detector for arbitrary hostile obfuscation.
 Controlled workspace file operations bind checked directory/file identities

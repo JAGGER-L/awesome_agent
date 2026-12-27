@@ -21,6 +21,7 @@ from awesome_agent.agent import (
     TurnBudget,
     compile_agent_graph,
     new_agent_state,
+    recover_answer_sources,
     validate_agent_state,
 )
 from awesome_agent.agent.finalization import collect_tool_citations
@@ -177,8 +178,11 @@ async def _run(
 async def test_answer_finalization_is_checkpointed_and_retry_usage_is_charged() -> None:
     finalizer = Finalizer()
 
-    result, snapshot, projector = await _run(finalizer)
+    times = iter([0.0, 2.0, 2.0, 6.0])
+    result, snapshot, projector = await _run(finalizer, monotonic=lambda: next(times))
 
+    assert result["active_execution_seconds"] == 6
+    assert snapshot.values["active_execution_seconds"] == 6
     [request] = finalizer.calls
     assert request.user_text == "current user text"
     assert request.final_answer == "final answer"
@@ -335,6 +339,26 @@ async def test_uncited_web_sources_are_appended_and_checkpointed() -> None:
     )
     assert result["citations"] == [citation.model_dump(mode="json")]
     assert snapshot.values["citations"] == [citation.model_dump(mode="json")]
+    assert recover_answer_sources(result, final_answer) == (final_answer, (citation,))
+    before_finalize = result.copy()
+    before_finalize["citations"] = []
+    candidate = final_answer.partition("\n\nSources:")[0]
+    assert recover_answer_sources(before_finalize, candidate) == (
+        final_answer,
+        (citation,),
+    )
+    before_finalize["citations"] = [
+        citation.model_copy(update={"title": "conflicting title"}).model_dump(
+            mode="json"
+        )
+    ]
+    near_limit = "a" * (200_000 - len("\n\nSources:\n") - 1)
+    bounded, _ = recover_answer_sources(result, near_limit)
+    assert len(bounded) <= 200_000
+    assert "[[S1]]" in bounded
+    assert recover_answer_sources(result, bounded) == (bounded, (citation,))
+    with pytest.raises(ValueError, match="sources disagree"):
+        recover_answer_sources(before_finalize, candidate)
     assert projector.warnings == [
         (
             "citation_sources_appended",

@@ -60,6 +60,7 @@ class DiagnosticCommandService:
         sqlite_ready: ReadinessReader,
         checkpoints_ready: ReadinessReader,
         workspace_instruction_diagnostic: WorkspaceInstructionDiagnosticReader,
+        configuration_diagnostic: str | None = None,
     ) -> None:
         self._workspace_path = workspace_path
         self._registry = registry
@@ -71,6 +72,7 @@ class DiagnosticCommandService:
         self._credential_statuses = credential_statuses
         self._provider_doctor = provider_doctor
         self._configuration_ready = configuration_ready
+        self._configuration_diagnostic = configuration_diagnostic
         self._sqlite_ready = sqlite_ready
         self._checkpoints_ready = checkpoints_ready
         self._workspace_instruction_diagnostic = workspace_instruction_diagnostic
@@ -124,6 +126,8 @@ class DiagnosticCommandService:
             return error("invalid_arguments", "Usage: /status")
         snapshot = await self._status_reader()
         if snapshot is None:
+            if self._configuration_diagnostic:
+                return error("configuration_invalid", self._configuration_diagnostic)
             return error("thread_not_found", "Select a Thread first.")
         return result(StatusCommandPayload(snapshot=snapshot))
 
@@ -140,7 +144,15 @@ class DiagnosticCommandService:
             return error("invalid_arguments", "Usage: /doctor")
         providers = await self._provider_doctor()
         checks = [
-            await self._readiness_check("Configuration", self._configuration_ready),
+            DoctorCheck(
+                name="Configuration",
+                status="error",
+                detail=self._configuration_diagnostic,
+            )
+            if self._configuration_diagnostic
+            else await self._readiness_check(
+                "Configuration", self._configuration_ready
+            ),
             await self._readiness_check("SQLite", self._sqlite_ready),
             await self._readiness_check("Checkpoints", self._checkpoints_ready),
         ]

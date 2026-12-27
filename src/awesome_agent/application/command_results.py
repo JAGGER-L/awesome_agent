@@ -186,6 +186,25 @@ class ContextCommandPayload(_CommandModel):
     budget_tokens: int = Field(ge=1)
 
 
+class ContextFilePreview(_CommandModel):
+    path: str = Field(min_length=1, max_length=160)
+    estimated_tokens: int = Field(ge=0)
+    truncated: bool
+
+
+class ContextDetailsCommandPayload(_CommandModel):
+    kind: Literal["context_details"] = "context_details"
+    current_input_limit: int | None = Field(default=None, ge=1)
+    snapshot_turn_id: str | None = Field(default=None, min_length=1, max_length=128)
+    snapshot_input_limit: int | None = Field(default=None, ge=1)
+    snapshot_estimated_tokens: int = Field(ge=0)
+    omitted_history_entries: int | None = Field(default=None, ge=0)
+    summary_through: int | None = Field(default=None, ge=1)
+    truncated_sources: int = Field(ge=0)
+    file_count: int = Field(ge=0)
+    files: tuple[ContextFilePreview, ...] = Field(max_length=8)
+
+
 class CompactCommandPayload(_CommandModel):
     kind: Literal["compact"] = "compact"
     old_covered_entry_sequence: int = Field(ge=0)
@@ -399,6 +418,7 @@ CommandPayload = Annotated[
     | ThreadRenamedPayload
     | ThreadExportCommandPayload
     | ContextCommandPayload
+    | ContextDetailsCommandPayload
     | CompactCommandPayload
     | ModelCommandPayload
     | ThinkingCommandPayload

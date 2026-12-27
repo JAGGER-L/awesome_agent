@@ -81,7 +81,10 @@ export function composerReducer(
         clearError({
           ...state,
           value,
-          cursorGrapheme: state.cursorGrapheme + graphemeCount(action.text),
+          // A combining mark or emoji modifier can join the previous input chunk.
+          cursorGrapheme: graphemeCount(
+            value.slice(0, offset + action.text.length),
+          ),
         }),
       );
     }

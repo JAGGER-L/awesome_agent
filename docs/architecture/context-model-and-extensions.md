@@ -69,6 +69,16 @@ effective input budget reserves output capacity and applies a compression
 threshold in `context/tokens.py`. Exact tokenization remains an estimate, so the
 system leaves margin rather than claiming provider-perfect counts.
 
+Before each model request the Agent adds the estimated cost of just the tool
+definitions it offers. A reserved answer with tools disabled adds zero.
+Checkpoints keep their message-only estimates. The Agent checks capacity when
+a call batch arrives and after each observation. It can refit optional history
+locally, preserving frozen sources and the complete tool chain. If required
+content still cannot fit, execution stops with `context_unrecoverable` before the
+next tool or model call. A batch crossing the threshold can request compression
+after its last result. Recovery verifies the same message estimate. A terminal
+answer is output and needs no further input allocation.
+
 Long-term memory is optional and receives at most the smaller of 16,384 tokens
 or 10% of the effective input limit. That allocation is split:
 
@@ -78,8 +88,12 @@ or 10% of the effective input limit. That allocation is split:
 | workspace memory | 50% | 8,192 tokens |
 | Mem0 | 25% | 4,096 tokens |
 
-Optional sources are truncated by their source budgets and remaining capacity.
-Mandatory sources are measured whole. Explicit path snapshots share up to 25%
+Selection and rendering use different orders. After mandatory sources, reserve
+space for complete Turn pairs from newest to oldest, then whole direct commands.
+Stop at the first pair or command that does not fit in its group. Render the
+selected entries in sequence order. Other optional sources use the remaining
+space and their own caps. A warning identifies the number and sequence span of
+omitted history entries. Mandatory sources are measured whole. Explicit path snapshots share up to 25%
 of the effective input budget at Turn capture, with independent file, line,
 directory-entry, and path-count bounds.
 
@@ -193,6 +207,13 @@ completion, reports retry events, preserves cancellation, and requires exactly
 one matching completed model Turn. Once text, reasoning, or a tool call is
 visible, transparent replay would duplicate observable work and is forbidden.
 
+Managed clients disable SDK retries. The gateway backs off from 0.5 seconds
+exponentially, waiting at least a valid Retry-After delay (seconds or HTTP
+date, with Retry-After-Ms as fallback). If the hint exceeds the default
+8-second ceiling, the failure is returned immediately. The graph or compressor
+can stop at a retry event before the next sleep and send. Retry counters are
+local attempts and cannot establish receipt or charges at the provider.
+
 The catalog describes supported models; it does not construct clients. The
 concrete factory and adapter dispatch remain in `providers/`, with the explicit
 official endpoints `https://api.deepseek.com`, `https://api.moonshot.cn/v1`,
@@ -220,6 +241,13 @@ then user, then workspace; a later source with the same name shadows the
 earlier descriptor and emits a diagnostic. Disabled names are excluded. Every
 effective descriptor receives a versioned identity derived from normalized
 metadata and the pinned `SKILL.md` fingerprint and content.
+
+The shared Skill name rule in `core/skill_names.py` also applies to disabled
+names, selection and frozen identity snapshots. The manifest loader rejects
+duplicate or non-string keys, and never coerces text fields or tool names.
+A higher-priority package with one of these type or key errors makes a
+lower-priority copy unavailable until the conflict is fixed. Diagnostics
+expose a static repair hint, without the offending values.
 
 Workspace Skills are more strictly handled because their path is controlled by
 the trusted project:

@@ -64,9 +64,15 @@ Read `references/checklist.md` only when the change exposes an HTTP endpoint.
 | `compatibility` | 否 | 字符串，最多 500 个字符 |
 | `metadata` | 否 | 值与 JSON 兼容的映射 |
 
-当前 parser 仍会用 `str()` 规范化若干非工具标量字段，因此数字 description 可能作为文本
-被接受。不要依赖这种强制转换；请按示例使用字符串。`allowed-tools` 还会受到数量、去重和
-名称校验，避免格式错误的 metadata 膨胀或破坏自动 catalog。
+映射键必须是唯一字符串。文本字段和每个 `allowed-tools` 元素都必须是 YAML 字符串。
+请给 `"yes"`、`"on"`、`"123"` 和 `"null"` 这样的值加引号。`metadata` 里的值仍可使用
+兼容 JSON 的布尔值和数字。例如 `description: "123"` 与 `metadata: {revision: 2}`。
+
+**旧包升级。** 通过 `/skills` 检查 `invalid_skill` 诊断。类型含混或键重复时，该包暂不生效，
+也不会退回到低优先级的同名包。原文件保留在原处。请修正清单，或准备一份修正版，
+对已安装的 User 包执行 `awesome skills install <fixed-directory> --replace`。
+重启 Core 后检查有效清单。安装和替换均在发布文件前检查清单。安装来源目录可使用其他名称，
+最终安装目录必须与清单中的 `name` 一致。
 
 文件必须以 `---` YAML frontmatter 开头。YAML parser 限制为 64 层、4,096 个节点和
 64 个 alias；递归 alias 无效。`SKILL.md` 必须是 UTF-8、非二进制，且不大于 1 MiB。

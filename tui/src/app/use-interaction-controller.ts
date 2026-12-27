@@ -163,7 +163,9 @@ export function useInteractionController(
         options.appendCommandResult(
           "auth",
           "info",
-          `${providerLabel(provider)} credential configured.`,
+          outcome.result.code === "credential_saved_unverified"
+            ? `${providerLabel(provider)} credential saved locally · not verified remotely.`
+            : `${providerLabel(provider)} credential configured.`,
           generation,
         );
         return;

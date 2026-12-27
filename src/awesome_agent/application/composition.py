@@ -25,13 +25,11 @@ from awesome_agent.agent import (
     compile_agent_graph,
 )
 from awesome_agent.application.change_commands import ChangeCommandService
+from awesome_agent.application.change_evidence import ChangeEvidence
 from awesome_agent.application.change_scope import ChangeScope
 from awesome_agent.application.command_results import (
-    CommandOption,
     CommandOutcome,
-    CommandSelection,
     error,
-    interaction,
 )
 from awesome_agent.application.commands import CommandIntent, CommandName
 from awesome_agent.application.context import ApplicationContextService
@@ -40,7 +38,6 @@ from awesome_agent.application.contracts import (
     ApplicationResult,
     ApplicationState,
     CancelResult,
-    ChangeSetSummary,
     InitializeResult,
     InitializeStatus,
     InteractionResult,
@@ -61,6 +58,8 @@ from awesome_agent.application.contracts import (
     ThreadReadResult,
     ThreadSearchQuery,
     WorkspacePresentation,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
     thread_display_id,
 )
 from awesome_agent.application.conversation_commands import ConversationCommandService
@@ -78,6 +77,7 @@ from awesome_agent.application.interactions import (
     InteractionDecision,
     InteractionKind,
     PendingInteraction,
+    TurnExecutionClock,
     recovery_decision_choices,
     state_reset_choices,
     tool_approval_choices,
@@ -116,6 +116,7 @@ from awesome_agent.application.web_commands import (
 )
 from awesome_agent.config import (
     ApplicationConfig,
+    ConfigurationInvalid,
     LoadedConfigSources,
     ProviderCredentialTransactionJournal,
     SecretStatus,
@@ -133,6 +134,7 @@ from awesome_agent.config import (
 from awesome_agent.config.model_transaction import ProviderModelTransactionJournal
 from awesome_agent.context import (
     CODING_AGENT_PRODUCT_INSTRUCTIONS,
+    ContextBudgetTooSmall,
     ContextBuilder,
     ContextManifestItem,
     ContextSourceKind,
@@ -150,8 +152,6 @@ from awesome_agent.conversation import (
     Thread,
     ThreadNotFound,
     ThreadSearchLimitExceeded,
-    ToolActivity,
-    ToolActivityOrigin,
     Turn,
     TurnBusy,
     TurnNotFound,
@@ -165,11 +165,8 @@ from awesome_agent.core.cancellation import (
 from awesome_agent.core.changes import (
     ChangeAnalyzer,
     ChangeJournal,
-    ChangeLifecycle,
     ChangeOperations,
-    merge_file_changes,
 )
-from awesome_agent.core.changes.errors import ChangeLifecycleError
 from awesome_agent.core.citations import Citation, CitationAllocator
 from awesome_agent.core.contracts import new_identifier
 from awesome_agent.core.events import (
@@ -178,6 +175,7 @@ from awesome_agent.core.events import (
     InteractionChoicePayload,
     InteractionRequiredPayload,
     InteractionResolvedPayload,
+    WarningPayload,
 )
 from awesome_agent.core.resource_lock import (
     ResourceLockTimeout,
@@ -248,6 +246,7 @@ from awesome_agent.modeling import (
     MODEL_CATALOG,
     GatewayFactory,
     ModelCatalog,
+    ModelCatalogError,
     ModelIdentitySnapshot,
     ProviderId,
 )
@@ -537,14 +536,23 @@ class WorkspaceRuntime:
     mem0_session: _Mem0Session
     mcp: McpManager
     change_scope: ChangeScope
-    change_store: SQLiteChangeSetStore
-    change_analyzer: ChangeAnalyzer
+    change_evidence: ChangeEvidence
     change_operations: ChangeOperations
     workspace_branch: str | None
-    workspace_instruction_snapshot: WorkspaceInstructionSnapshot
+    workspace_instruction_snapshot: WorkspaceInstructionSnapshot | None
+    context_budget_diagnostic: str | None
     web_available: bool
     web_diagnostic_code: str | None
     resources: RuntimeResources
+
+    @property
+    def configuration_diagnostics(self) -> tuple[str, ...]:
+        notes = (
+            (self.context_budget_diagnostic,) if self.context_budget_diagnostic else ()
+        )
+        if self.mem0_session.enabled and self.mem0_session.diagnostic is not None:
+            return (*notes, self.mem0_session.diagnostic.code)
+        return notes
 
 
 class _LocalApplicationBackend:
@@ -648,6 +656,69 @@ class _LocalApplicationBackend:
         self._bootstrap_lock = asyncio.Lock()
         self._close_lock = asyncio.Lock()
 
+    async def manage_workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> WorkspaceTrustResult:
+        """Never load project inputs or migrate state to manage trust."""
+        async with self._bootstrap_lock:
+            if (
+                request.action == "revoke"
+                and request.workspace_key != self._workspace.key
+            ):
+                raise _application_failure(
+                    ProductErrorCode.WORKSPACE_NOT_TRUSTED,
+                    "Workspace key mismatch. Run awesome trust status here first.",
+                )
+            try:
+                with StateLease.acquire(self._paths.home, StateLeaseMode.SHARED):
+                    if request.action == "revoke":
+                        self._prepare_workspace_activation()
+                    try:
+                        return await self._trust_record(request)
+                    finally:
+                        self._close_workspace_leases()
+            except StateLeaseUnavailable as error:
+                raise _application_failure(
+                    ProductErrorCode.OPERATION_BUSY,
+                    "Local state is in use. Close other sessions and try again.",
+                    retryable=True,
+                ) from error
+
+    async def _trust_record(
+        self, request: WorkspaceTrustRequest
+    ) -> WorkspaceTrustResult:
+        preflight = await self._database.preflight()
+        trusted = False
+        revoked = False
+        if preflight.compatibility is StateCompatibility.CURRENT:
+            try:
+                await self._database.initialize()
+                trusted = (
+                    await self._trust.status(self._workspace) is TrustStatus.TRUSTED
+                )
+                if trusted and request.action == "revoke":
+                    require_workspace_identity(self._workspace)
+                    revoked = await self._trust.revoke(self._workspace)
+                    trusted = False
+            except WorkspaceIdentityChanged as error:
+                raise _application_failure(
+                    ProductErrorCode.WORKSPACE_NOT_TRUSTED,
+                    "The workspace root changed. Run awesome trust status again.",
+                ) from error
+            finally:
+                await self._database.suspend()
+        elif preflight.compatibility is not StateCompatibility.NEW:
+            raise _application_failure(
+                ProductErrorCode.STATE_UNAVAILABLE,
+                "Trust management requires compatible state. No migration was run.",
+            )
+        return WorkspaceTrustResult(
+            workspace_key=self._workspace.key,
+            canonical_path=str(self._workspace.canonical_path),
+            trusted=trusted,
+            revoked=revoked,
+        )
+
     async def list_skill_packages(self) -> SkillListResult:
         return await self._skill_management.list()
 
@@ -732,7 +803,7 @@ class _LocalApplicationBackend:
                     kind=InteractionKind.WORKSPACE_TRUST,
                     prompt="Trust this workspace?",
                     operation="trust",
-                    target=str(self._workspace.display_path),
+                    target=str(self._workspace.canonical_path),
                     capability=None,
                     choices=workspace_trust_choices(),
                 )
@@ -892,7 +963,8 @@ class _LocalApplicationBackend:
                 self._interactions.pending.id if self._interactions.pending else None
             ),
             permission_mode=self._permission_session.mode,
-            configuration_valid=True,
+            configuration_valid=runtime is None
+            or runtime.context_budget_diagnostic is None,
             secret_status=sources.secret_status,
             provider_credentials=sources.provider_credentials,
             memory_status={
@@ -918,18 +990,13 @@ class _LocalApplicationBackend:
                 for status in (runtime.mcp.statuses() if runtime is not None else ())
             ),
             usage=usage.model_dump(mode="json"),
-            configuration_diagnostics=(
-                (mem0_session.diagnostic.code,)
-                if (
-                    mem0_session is not None
-                    and mem0_session.diagnostic is not None
-                    and mem0_session.enabled
-                )
-                else ()
-            ),
+            configuration_diagnostics=runtime.configuration_diagnostics
+            if runtime
+            else (),
             workspace_instruction_diagnostic=(
                 runtime.workspace_instruction_snapshot.diagnostic
                 if runtime is not None
+                and runtime.workspace_instruction_snapshot is not None
                 else None
             ),
         )
@@ -1062,10 +1129,7 @@ class _LocalApplicationBackend:
                 )
             result = ThreadReadResult(
                 view=page.view,
-                change_sets=await self._page_change_summaries(
-                    page.view.tool_activities,
-                    runtime=runtime,
-                ),
+                change_sets=await runtime.change_evidence.page_summaries(page.view),
                 has_more=page.has_more,
                 next_before_sequence=page.next_before_sequence,
             )
@@ -1118,6 +1182,11 @@ class _LocalApplicationBackend:
         try:
             await self._require_runtime_consistent(runtime)
             thread = (await runtime.conversation.read_thread(thread_id)).thread
+            if runtime.context_budget_diagnostic:
+                raise _application_failure(
+                    ProductErrorCode.CONFIGURATION_INVALID,
+                    runtime.context_budget_diagnostic,
+                )
             config = self._turn_config(thread, runtime=runtime)
             self._require_provider_configured(config.provider, runtime=runtime)
             return await runtime.turns.submit_turn(
@@ -1434,6 +1503,11 @@ class _LocalApplicationBackend:
         runtime: WorkspaceRuntime,
     ) -> InteractionResult:
         if decision is InteractionDecision.RETRY:
+            if runtime.context_budget_diagnostic:
+                raise _application_failure(
+                    ProductErrorCode.CONFIGURATION_INVALID,
+                    runtime.context_budget_diagnostic,
+                )
             return await self._retry_recovery(pending, runtime=runtime)
         if decision is not InteractionDecision.ABORT:
             return InteractionResult(accepted=False, status="rejected")
@@ -1791,18 +1865,24 @@ class _LocalApplicationBackend:
             pending = self._interactions.create(
                 kind=InteractionKind.RECOVERY_DECISION,
                 prompt=(
-                    "A tool may have produced side effects. Retry or abort "
-                    "this unfinished Turn?"
+                    "A Web request may have been sent. Reserved units stay used "
+                    "even if sending was interrupted. Retry requires remaining quota."
+                    if recovery.uncertain_tool in {"web_fetch", "web_search"}
+                    else f"{recovery.uncertain_tool or 'A tool'} may have run. "
+                    "Retry may repeat effects. Abort does not undo file changes."
                     if uncertain
                     else "Resume this unfinished Turn from its verified checkpoint?"
+                    " Abort does not undo file changes."
                 ),
                 operation=(
                     "recover_uncertain_turn" if uncertain else "recover_unfinished_turn"
                 ),
-                target=(
-                    "uncertain side-effecting tool call"
+                target=await self._require_runtime().change_evidence.recovery_target(
+                    recovery.thread_id,
+                    recovery.turn_id,
+                    fallback="uncertain side-effecting tool call"
                     if uncertain
-                    else f"unfinished Turn {recovery.turn_id}"
+                    else f"unfinished Turn {recovery.turn_id}",
                 ),
                 capability=None,
                 choices=recovery_decision_choices(uncertain=uncertain),
@@ -1907,10 +1987,11 @@ class _LocalApplicationBackend:
             ) from error
 
         cancellation: asyncio.CancelledError | None = None
+        retired: Path | None = None
         try:
             preflight = await self._database.preflight()
             if preflight.compatibility is StateCompatibility.MIGRATION_UNAVAILABLE:
-                cancellation = await _finish_state_mutation(
+                retired, cancellation = await finish_cancellation_safe(
                     self._database.reset(exclusive)
                 )
             elif preflight.compatibility is StateCompatibility.MIGRATION_REQUIRED:
@@ -1995,6 +2076,20 @@ class _LocalApplicationBackend:
                 data={"state_directory": str(self._paths.state_dir.resolve())},
             ) from error
         self._state_lease = exclusive
+        if retired is not None:
+            logger.warning("State reset committed with incomplete cleanup.")
+            try:
+                await self._emitter.emit(
+                    WarningPayload(
+                        code="state_cleanup_pending",
+                        message=(
+                            f"Reset completed. Old data may remain in {retired.name} "
+                            "under Awesome home. Do not restore it as a backup."
+                        ),
+                    )
+                )
+            except Exception:
+                logger.warning("Could not deliver state cleanup warning.")
         if cancellation is not None:
             raise cancellation
 
@@ -2221,6 +2316,12 @@ class _LocalApplicationBackend:
         previous_runtime = self._runtime
         self._prepare_workspace_activation()
         try:
+            # Trust may have been revoked between the bootstrap read and both leases.
+            if await self._trust.status(self._workspace) is not TrustStatus.TRUSTED:
+                raise _application_failure(
+                    ProductErrorCode.WORKSPACE_NOT_TRUSTED,
+                    "Workspace trust changed. Restart Awesome to review it.",
+                )
             await self._activate()
         except BaseException:
             if previous_runtime is None and self._runtime is None:
@@ -2308,18 +2409,35 @@ class _LocalApplicationBackend:
                         model_transactions=(self._repositories.run_write_transaction),
                         clock=self._clock,
                     )
-                except ProviderConfigurationRecoveryRequired as error:
+                except ProviderConfigurationRecoveryRequired as recovery_error:
                     raise _application_failure(
                         ProductErrorCode.RECOVERY_REQUIRED,
                         "Provider configuration recovery could not be completed.",
                         retryable=False,
                         data={"state_directory": str(self._paths.state_dir.resolve())},
-                    ) from error
+                    ) from recovery_error
                 sources = self._load_sources(workspace_trusted=True)
                 application_config = resolve_application_config(sources)
             else:
                 sources, application_config = configuration
             model_catalog = MODEL_CATALOG
+            context_model_limit = min(
+                profile.context_limit
+                for descriptor in model_catalog.providers
+                for profile in descriptor.models
+            )
+            context_budget_diagnostic: str | None = None
+            context_budget = None
+            total = application_config.budgets.total_context_tokens
+            try:
+                context_budget = calculate_context_budget(total, context_model_limit)
+            except ContextBudgetTooSmall as exc:
+                source = _context_budget_source(sources, total, context_model_limit)
+                context_budget_diagnostic = (
+                    f"Check budgets.total_context_tokens in {source}. "
+                    f"{exc} Leave room for instructions and tools, then restart."
+                )
+
             base_gateway_factory = self._injected_gateway_factory
             if base_gateway_factory is None:
                 base_gateway_factory = await runtime_resources.enter_async_context(
@@ -2410,6 +2528,8 @@ class _LocalApplicationBackend:
                 session_id=self._session_id,
                 workspace=self._workspace,
             )
+            # Both leases are held. Reconcile once per candidate, before any
+            # extension setup, Turn recovery, or publication can use the journal.
             await change_scope.reconcile()
 
             catalog = await self._session_skill_catalog(application_config)
@@ -2455,20 +2575,13 @@ class _LocalApplicationBackend:
                 candidate_mcp.aclose,
             )
 
-            context_model_limit = min(
-                profile.context_limit
-                for descriptor in model_catalog.providers
-                for profile in descriptor.models
-            )
-            context_budget = calculate_context_budget(
-                application_config.budgets.total_context_tokens,
-                context_model_limit,
-            )
-            workspace_instruction_snapshot = load_workspace_instructions(
-                workspace_root=self._workspace.canonical_path,
-                workspace_trusted=True,
-                effective_input_limit=context_budget.effective_input_limit,
-            )
+            workspace_instruction_snapshot: WorkspaceInstructionSnapshot | None = None
+            if context_budget:
+                workspace_instruction_snapshot = load_workspace_instructions(
+                    workspace_root=self._workspace.canonical_path,
+                    workspace_trusted=True,
+                    effective_input_limit=context_budget.effective_input_limit,
+                )
             context_service = ApplicationContextService(
                 conversation=self._conversation,
                 workspace=self._workspace,
@@ -2477,8 +2590,12 @@ class _LocalApplicationBackend:
                 configured_total_tokens=application_config.budgets.total_context_tokens,
                 model_context_limit=context_model_limit,
                 product_instructions=CODING_AGENT_PRODUCT_INSTRUCTIONS,
-                workspace_instructions=(workspace_instruction_snapshot.content or ""),
-                workspace_instruction_source_id=workspace_instruction_snapshot.source_id,
+                workspace_instructions=(workspace_instruction_snapshot.content or "")
+                if workspace_instruction_snapshot
+                else "",
+                workspace_instruction_source_id=workspace_instruction_snapshot.source_id
+                if workspace_instruction_snapshot
+                else "AGENTS.md",
                 model_identity=lambda turn: ModelIdentitySnapshot.from_models(
                     configured_model=turn.model,
                     effective_model=turn.model,
@@ -2498,6 +2615,7 @@ class _LocalApplicationBackend:
                 runtime = self._require_runtime()
                 turn_id = turn.id
                 budgets = turn.budgets
+                active_clock = TurnExecutionClock(monotonic)
 
                 async def resolve_tool_interaction(
                     request: ToolApprovalRequest,
@@ -2538,8 +2656,20 @@ class _LocalApplicationBackend:
                     except BaseException:
                         self._interactions.discard(pending.id)
                         raise
-                    decision = await self._interactions.wait(pending.id)
+                    with active_clock.approval_wait():
+                        decision = await self._interactions.wait(pending.id)
                     return ToolApprovalDecision(decision.value)
+
+                async def reserve_quota(capability: str, count: int) -> bool:
+                    return (
+                        capability == "network.read"
+                        and await runtime.conversation.reserve_web_request(
+                            turn_id,
+                            thread_id=turn.thread_id,
+                            workspace_key=self._workspace.key,
+                            count=count,
+                        )
+                    )
 
                 async def tool_context(
                     state: object,
@@ -2564,7 +2694,12 @@ class _LocalApplicationBackend:
                         approval_resolver=resolve_tool_interaction,
                         capability_quotas=CapabilityQuotaLedger(
                             {"network.read": budgets.web_requests},
-                            used_counts={"network.read": agent_state["web_requests"]},
+                            used_counts={
+                                "network.read": max(
+                                    agent_state["web_requests"], turn.usage.web_requests
+                                )
+                            },
+                            reserve=reserve_quota,
                         ),
                         citation_allocator=CitationAllocator(
                             tuple(
@@ -2622,8 +2757,12 @@ class _LocalApplicationBackend:
                         active_execution_seconds=budgets.active_execution_seconds,
                         web_requests=budgets.web_requests,
                     ),
-                    monotonic=monotonic,
+                    monotonic=active_clock,
                     context_token_estimator=estimate_messages,
+                    compression_threshold=calculate_context_budget(
+                        budgets.total_context_tokens, budgets.total_context_tokens
+                    ).compression_threshold,
+                    rebalance_context=context_service.rebalance,
                     compressor=context_service,
                     current_user_text=await context_service.runtime_current_input(turn),
                     context_snapshot_recorder=record_context_snapshot,
@@ -2640,7 +2779,6 @@ class _LocalApplicationBackend:
                 emitter=self._emitter,
                 checkpoints=checkpoints,
                 seal_changes=self._seal_turn,
-                reconcile_changes=change_scope.reconcile,
                 turn_input_preparer=context_service.prepare_turn,
                 turn_extension_preparer=self._prepare_turn_extensions,
                 context_snapshot_validator=context_service.validate_frozen_snapshot,
@@ -2752,10 +2890,13 @@ class _LocalApplicationBackend:
                 ),
                 provider_doctor=provider_configuration.doctor,
                 configuration_ready=configuration_ready,
+                configuration_diagnostic=context_budget_diagnostic,
                 sqlite_ready=self._database.quick_check,
                 checkpoints_ready=checkpoints.health,
                 workspace_instruction_diagnostic=lambda: (
-                    self._require_runtime().workspace_instruction_snapshot.diagnostic
+                    workspace_instruction_snapshot.diagnostic
+                    if workspace_instruction_snapshot
+                    else None
                 ),
             )
             change_commands = ChangeCommandService(
@@ -2793,17 +2934,26 @@ class _LocalApplicationBackend:
                 journal=journal,
                 change_scope=change_scope,
             )
+
+            async def unavailable_budget(intent: CommandIntent) -> CommandOutcome:
+                assert context_budget_diagnostic is not None
+                return error("configuration_invalid", context_budget_diagnostic)
+
             command_dispatcher = CommandDispatcher(
                 {
                     CommandName.NEW: commands.new,
                     CommandName.RENAME: commands.rename,
                     CommandName.RESUME: commands.resume,
                     CommandName.FORK: commands.fork,
-                    CommandName.RETRY: commands.retry,
-                    CommandName.SEARCH: self._search_command,
+                    CommandName.RETRY: unavailable_budget
+                    if context_budget_diagnostic
+                    else commands.retry,
+                    CommandName.SEARCH: commands.search,
                     CommandName.EXPORT: thread_export.export,
                     CommandName.CONTEXT: self._context_command,
-                    CommandName.COMPACT: self._compact_command,
+                    CommandName.COMPACT: unavailable_budget
+                    if context_budget_diagnostic
+                    else self._compact_command,
                     CommandName.AUTH: provider_configuration.auth_command,
                     CommandName.MODEL: self._model_command,
                     CommandName.THINKING: commands.thinking,
@@ -2848,11 +2998,13 @@ class _LocalApplicationBackend:
                 mem0_session=mem0_session,
                 mcp=candidate_mcp,
                 change_scope=change_scope,
-                change_store=change_store,
-                change_analyzer=change_analyzer,
+                change_evidence=ChangeEvidence(
+                    change_store, change_analyzer, self._workspace.key
+                ),
                 change_operations=change_operations,
                 workspace_branch=workspace_branch,
                 workspace_instruction_snapshot=workspace_instruction_snapshot,
+                context_budget_diagnostic=context_budget_diagnostic,
                 web_available=web_available,
                 web_diagnostic_code=web_diagnostic_code,
                 resources=runtime_resources,
@@ -2961,12 +3113,22 @@ class _LocalApplicationBackend:
             )
 
     def _load_sources(self, *, workspace_trusted: bool) -> LoadedConfigSources:
-        return load_config_sources(
-            paths=self._paths,
-            workspace=self._workspace.canonical_path,
-            workspace_trusted=workspace_trusted,
-            environ=self._environ,
-        )
+        try:
+            return load_config_sources(
+                paths=self._paths,
+                workspace=self._workspace.canonical_path,
+                workspace_trusted=workspace_trusted,
+                environ=self._environ,
+            )
+        except ConfigurationInvalid as error:
+            # Only the static field and syntax diagnostics are safe to display.
+            # Other loader failures can contain keys from untrusted documents.
+            if error.code != ProductErrorCode.CONFIGURATION_INVALID.value:
+                raise
+            raise _application_failure(
+                ProductErrorCode.CONFIGURATION_INVALID,
+                error.message,
+            ) from error
 
     async def _session_skill_catalog(
         self,
@@ -3173,76 +3335,6 @@ class _LocalApplicationBackend:
         except ValueError:
             return None
 
-    async def _search_command(self, intent: CommandIntent) -> CommandOutcome:
-        if len(intent.arguments) not in {1, 2}:
-            return error(
-                "invalid_arguments",
-                'Usage: /search "<query>" [thread_id]',
-            )
-        query = intent.arguments[0].strip()
-        if not 1 <= len(query) <= 200:
-            return error(
-                "invalid_arguments",
-                "Search query must be 1 to 200 characters; quote multi-word queries.",
-            )
-        runtime = self._require_runtime()
-        if len(intent.arguments) == 1:
-            try:
-                page = await runtime.conversation.search_thread_page(
-                    self._workspace.key,
-                    query=query,
-                    cursor=None,
-                    limit=50,
-                )
-            except ThreadSearchLimitExceeded:
-                return error(
-                    "result_too_large",
-                    "Thread search exceeded its scan limit; refine the query.",
-                )
-            if not page.threads:
-                return error("thread_not_found", "No matching Threads were found.")
-            return interaction(
-                CommandSelection(
-                    prompt=(
-                        "Showing the 50 most recent matches; refine the query "
-                        "for older results."
-                        if page.has_more
-                        else "Select a matching Thread to resume."
-                    ),
-                    options=tuple(
-                        CommandOption(
-                            value=thread.id,
-                            label=thread.title,
-                            description=thread.id,
-                            selected=thread.id == runtime.commands.current_thread_id,
-                        )
-                        for thread in page.threads
-                    ),
-                )
-            )
-        thread_id = intent.arguments[1]
-        if not 1 <= len(thread_id) <= 128:
-            return error(
-                "invalid_arguments",
-                "Thread ID must be 1 to 128 characters.",
-            )
-        try:
-            matches = await runtime.conversation.thread_matches_search(
-                self._workspace.key,
-                query=query,
-                thread_id=thread_id,
-            )
-        except ThreadSearchLimitExceeded:
-            return error(
-                "result_too_large",
-                "Thread search exceeded its scan limit; refine the query.",
-            )
-        if not matches:
-            return error("thread_not_found", "Selected Thread no longer matches.")
-        return await runtime.commands.resume(
-            CommandIntent(name=CommandName.RESUME, arguments=(thread_id,))
-        )
-
     async def _context_command(self, intent: CommandIntent) -> CommandOutcome:
         runtime = self._require_runtime()
         thread_id = self._selected_thread_id(runtime=runtime)
@@ -3298,7 +3390,6 @@ class _LocalApplicationBackend:
             return None
         view = await runtime.conversation.read_thread(thread_id)
         thread = view.thread
-        config = self._turn_config(thread, runtime=runtime)
         candidates = await runtime.conversation.match_thread_prefix(
             self._workspace.key,
             prefix=thread_display_id(thread.id),
@@ -3306,11 +3397,26 @@ class _LocalApplicationBackend:
         )
         statuses = runtime.mcp.statuses()
         model_identity = self._model_identity(thread, runtime=runtime)
+        # Status can describe a configured selection before its key is available.
         if model_identity is None:
-            return None
+            model = (
+                thread.current_model
+                or runtime.application_config.providers.default_model
+            )
+            if model is None:
+                return None
+            try:
+                runtime.model_catalog.profile(model)
+            except ModelCatalogError:
+                return None
+            model_identity = ModelIdentitySnapshot.from_models(
+                configured_model=model, effective_model=model
+            )
+        model = model_identity.effective_model
+        provider = runtime.model_catalog.provider_for_model(model).id
         credential = (
             runtime.sources.provider_credentials.deepseek
-            if config.provider == "deepseek"
+            if provider == "deepseek"
             else runtime.sources.provider_credentials.kimi
         )
         return StatusSnapshot(
@@ -3325,7 +3431,7 @@ class _LocalApplicationBackend:
             model_identity=model_identity,
             model_status=(
                 "configured"
-                if self._provider_is_configured(config.provider, runtime=runtime)
+                if self._provider_is_configured(provider, runtime=runtime)
                 else "not_configured"
             ),
             thinking_enabled=thread.thinking_enabled,
@@ -3342,13 +3448,8 @@ class _LocalApplicationBackend:
                 "active" if self._operations.active_operation_id else "idle"
             ),
             operation_id=self._operations.active_operation_id,
-            configuration_valid=True,
-            configuration_diagnostic_count=(
-                1
-                if runtime.mem0_session.diagnostic is not None
-                and runtime.mem0_session.enabled
-                else 0
-            ),
+            configuration_valid=runtime.context_budget_diagnostic is None,
+            configuration_diagnostic_count=len(runtime.configuration_diagnostics),
             permission_mode=self._permission_session.mode,
             credential_source=credential.selected_source,
             credential_source_available=credential.source_available,
@@ -3358,44 +3459,14 @@ class _LocalApplicationBackend:
                     thread_id
                 )
             ),
-            context_budget_tokens=config.budgets.total_context_tokens,
-            changed_file_count=await self._latest_agent_change_file_count(
-                view.tool_activities,
-                runtime=runtime,
+            context_budget_tokens=min(
+                runtime.application_config.budgets.total_context_tokens,
+                runtime.model_catalog.profile(model).context_limit,
+            ),
+            changed_file_count=await runtime.change_evidence.latest_file_count(
+                thread_id
             ),
         )
-
-    async def _latest_agent_change_file_count(
-        self,
-        activities: tuple[ToolActivity, ...],
-        *,
-        runtime: WorkspaceRuntime,
-    ) -> int:
-        seen: set[str] = set()
-        for activity in reversed(activities):
-            identifier = activity.change_set_id
-            if (
-                activity.origin is not ToolActivityOrigin.AGENT
-                or identifier is None
-                or identifier in seen
-            ):
-                continue
-            seen.add(identifier)
-            change_set = await runtime.change_store.get(identifier)
-            if (
-                change_set is None
-                or change_set.workspace_key != self._workspace.key
-                or change_set.turn_id != activity.turn_id
-                or change_set.lifecycle is ChangeLifecycle.OPEN
-            ):
-                continue
-            if change_set.lifecycle is ChangeLifecycle.UNDONE:
-                return 0
-            try:
-                return len(merge_file_changes(change_set.files))
-            except ChangeLifecycleError:
-                continue
-        return 0
 
     def _mem0_identity(
         self,
@@ -3548,38 +3619,6 @@ class _LocalApplicationBackend:
             branch=runtime.workspace_branch if include_branch and runtime else None,
         )
 
-    async def _page_change_summaries(
-        self,
-        activities: tuple[ToolActivity, ...],
-        *,
-        runtime: WorkspaceRuntime,
-    ) -> tuple[ChangeSetSummary, ...]:
-        summaries: list[ChangeSetSummary] = []
-        seen: set[str] = set()
-        for activity in activities:
-            change_set_id = activity.change_set_id
-            if change_set_id is None or change_set_id in seen:
-                continue
-            seen.add(change_set_id)
-            change_set = await runtime.change_store.get(change_set_id)
-            if change_set is None:
-                continue
-            analysis = await runtime.change_analyzer.analyze(change_set_id)
-            if not analysis.changes:
-                continue
-            summaries.append(
-                ChangeSetSummary(
-                    change_set_id=change_set.id,
-                    turn_id=change_set.turn_id,
-                    operation_id=activity.operation_id,
-                    lifecycle=change_set.lifecycle.value,
-                    changes=analysis.changes,
-                    created_at=change_set.created_at,
-                    sealed_at=change_set.sealed_at,
-                )
-            )
-        return tuple(summaries)
-
 
 async def _await_shielded_task(task: asyncio.Task[None]) -> None:
     await asyncio.shield(task)
@@ -3639,6 +3678,22 @@ def _mcp_configs(config: ApplicationConfig) -> tuple[McpServerConfig, ...]:
         for item in config.workspace_mcp_servers
     )
     return (*user, *workspace)
+
+
+def _context_budget_source(
+    sources: LoadedConfigSources, total: int, model_limit: int
+) -> str:
+    if model_limit < total:
+        return "the model profile (choose a larger context model)"
+    files = []
+    if sources.user.budgets.total_context_tokens == total:
+        files.append("user config.yaml")
+    if (
+        sources.workspace is not None
+        and sources.workspace.budgets.total_context_tokens == total
+    ):
+        files.append("workspace .awesome/config.yaml")
+    return " and ".join(files)
 
 
 def _application_failure(

@@ -16,6 +16,7 @@ from awesome_agent.core.safe_files import (
     lexical_absolute,
 )
 from awesome_agent.extensions.skills.manifest import (
+    SkillFieldError,
     decode_skill_manifest,
     parse_skill_manifest,
 )
@@ -151,13 +152,7 @@ def _discover_standard_skills(
                     ValidationError,
                 ) as error:
                     diagnostics.append(
-                        _diagnostic(
-                            "invalid_skill",
-                            source,
-                            directory,
-                            name,
-                            f"Invalid Skill metadata: {type(error).__name__}",
-                        )
+                        _invalid_manifest(error, source, directory, name, discovered)
                     )
                     continue
 
@@ -274,12 +269,8 @@ def _discover_workspace_skills(
                     ValidationError,
                 ) as error:
                     diagnostics.append(
-                        _diagnostic(
-                            "invalid_skill",
-                            SkillSource.WORKSPACE,
-                            directory,
-                            name,
-                            f"Invalid Skill metadata: {type(error).__name__}",
+                        _invalid_manifest(
+                            error, SkillSource.WORKSPACE, directory, name, discovered
                         )
                     )
                     continue
@@ -320,6 +311,23 @@ def _discover_workspace_skills(
                 "Workspace Skill root uses an unsafe path component.",
             )
         )
+
+
+def _invalid_manifest(
+    error: Exception,
+    source: SkillSource,
+    directory: Path,
+    name: str,
+    discovered: dict[str, SkillDescriptor],
+) -> SkillDiagnostic:
+    if isinstance(error, SkillFieldError):
+        # A formerly coerced higher-priority package must not silently switch
+        # the user to another package with the same name during an upgrade.
+        discovered.pop(name, None)
+        message = f"{error} The name stays inactive at this priority and below."
+    else:
+        message = f"Invalid Skill metadata: {type(error).__name__}"
+    return _diagnostic("invalid_skill", source, directory, name, message)
 
 
 def _retain_descriptor(

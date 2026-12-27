@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 import sqlite3
 import sys
 from collections.abc import AsyncIterator
@@ -1078,6 +1079,53 @@ async def test_execute_rechecks_command_policy_immediately_before_runner(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("size", [1_999, 2_000, 2_001, 8_000, 8_001])
+async def test_execute_reviews_and_runs_exact_command_with_bounded_result(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    size: int,
+) -> None:
+    command = "echo " + "x" * (size - 6) + "Z"
+    runner = RecordingProcessRunner()
+    executor, context, journal, workspace, sink = await execute_fixture(
+        tmp_path, application_database, runner
+    )
+    directory = workspace / "sub dir"
+    directory.mkdir()
+    reviews: list[ToolApprovalRequest] = []
+
+    async def approve(request: ToolApprovalRequest) -> ToolApprovalDecision:
+        reviews.append(request)
+        return ToolApprovalDecision.ALLOW_ONCE
+
+    result = await executor.execute(
+        ToolRequest(
+            call_id="call_reviewed",
+            tool_name="execute",
+            arguments={"command": command, "cwd": "sub dir", "timeout_seconds": 12.5},
+        ),
+        context=replace(context, approval_resolver=approve),
+    )
+    _assert_one_terminal_event(sink)
+    _assert_one_activity(context)
+    recorded = (await journal.seal(context.change_set_id or "")).execute
+    if size > 8_000:
+        assert result.status is ToolStatus.ERROR
+        assert not reviews and not runner.calls and not recorded
+        return
+    assert result.status is ToolStatus.SUCCESS
+    assert len(runner.calls) == len(reviews) == len(recorded) == 1
+    argv, cwd, env = runner.calls[0]
+    assert cwd == directory.resolve()
+    assert env.get("AWESOME_EXEC_COMMAND", argv[-1]) == reviews[0].target == command
+    assert '"sub dir"' in reviews[0].prompt and "12.5" in reviews[0].prompt
+    assert result.presentation is not None
+    expected = command if size <= 2_000 else command[:1_999] + "…"
+    assert result.presentation.target == expected
+    assert result.metadata["exit_code"] == 0
+
+
+@pytest.mark.asyncio
 async def test_execute_approval_preserves_8k_target_with_bounded_prompt_and_audit(
     tmp_path: Path,
     application_database: ApplicationSQLite,
@@ -1108,9 +1156,9 @@ async def test_execute_approval_preserves_8k_target_with_bounded_prompt_and_audi
     assert result.status is ToolStatus.ERROR
     assert len(approvals) == 1
     assert approvals[0].target == command
-    assert len(approvals[0].prompt) == 2_000
-    assert approvals[0].prompt.endswith("\u2026")
-    assert sink.events[0].payload.target == command[:2_000]  # type: ignore[union-attr]
+    assert len(approvals[0].prompt) <= 2_000
+    assert '"."' in approvals[0].prompt
+    assert sink.events[0].payload.target == command[:1_999] + "…"  # type: ignore[union-attr]
     writer = cast(AsyncMock, context.activity_writer)
     activity = writer.finalize.await_args.args[0]
     assert activity.input_summary == "arguments: command"
@@ -1151,6 +1199,76 @@ async def test_benign_powershell_prefix_uses_normal_approval_flow(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("exit_code", "stdout", "stderr", "captured"),
+    [
+        (0, "", "", False),
+        (1, "", "", False),
+        (2, "", "failure", False),
+        (1, "same", "same", True),
+        (0, '\n[stderr] {"exit_code":1}', "x" * 31_000, False),
+        (1, "\t" * 31_000, "stderr detail", False),
+    ],
+    ids=[
+        "silent-ok",
+        "silent-fail",
+        "stderr",
+        "runner-cut",
+        "stderr-cut",
+        "stdout-cut",
+    ],
+)
+async def test_execute_model_observation_preserves_exit_and_streams(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    exit_code: int,
+    stdout: str,
+    stderr: str,
+    captured: bool,
+) -> None:
+    runner = Mock(spec=ProcessRunner)
+    runner.run = AsyncMock(
+        return_value=ProcessResult(
+            exit_code=exit_code,
+            stdout=stdout,
+            stderr=stderr,
+            timed_out=False,
+            stdout_truncated=captured,
+            stderr_truncated=False,
+            duration_ms=1.0,
+        )
+    )
+    executor, context, _, _, _ = await execute_fixture(
+        tmp_path, application_database, runner
+    )
+    result = await executor.execute(
+        ToolRequest(
+            call_id="call_execute", tool_name="execute", arguments={"command": "pytest"}
+        ),
+        context=replace(
+            context,
+            permission_session=PermissionSession(mode=PermissionMode.FULL_ACCESS),
+        ),
+    )
+    assert result.status is ToolStatus.SUCCESS
+    assert len(result.content) <= 30_000
+    observation = json.loads(result.content)
+    assert observation["exit_code"] == result.metadata["exit_code"] == exit_code
+    assert observation["timed_out"] is False
+    for stream, raw in (("stdout", stdout), ("stderr", stderr)):
+        sent = observation[stream]
+        assert raw.startswith(sent)
+        if len(raw) < 1_000:
+            assert sent == raw
+        truncated = (stream == "stdout" and captured) or len(raw) > len(sent)
+        assert observation[f"{stream}_truncated"] is truncated
+        assert result.metadata[f"{stream}_truncated"] is truncated
+    assert result.presentation is not None
+    assert result.presentation.outcome == ("Failed" if exit_code else "Completed")
+    runner.run.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_direct_execute_is_already_explicit_user_authority(
     tmp_path: Path,
     application_database: ApplicationSQLite,
@@ -1173,6 +1291,7 @@ async def test_direct_execute_is_already_explicit_user_authority(
     )
 
     assert result.status is ToolStatus.SUCCESS
+    assert result.content == "ok"
     assert len(runner.calls) == 1
 
 
@@ -1217,8 +1336,9 @@ async def test_execute_strips_secrets_redacts_and_records_observation(
     sealed = await journal.seal(context.change_set_id or "")
 
     assert result.status is ToolStatus.SUCCESS
-    assert str(subdirectory) in result.content
-    assert "safe-value" in result.content
+    stdout = json.loads(result.content)["stdout"]
+    assert str(subdirectory) in stdout
+    assert "safe-value" in stdout
     assert "secret-api-key" not in result.content
     assert "secret-token" not in result.content
     assert "secret-password" not in result.content
@@ -1673,6 +1793,9 @@ async def test_execute_timeout_records_one_attempt_and_terminal_event(
     assert result.status is ToolStatus.ERROR
     assert result.error is not None
     assert result.error.code is ToolErrorCode.TIMEOUT
+    assert "timed_out=true" in result.content
+    assert "partial" not in result.content
+    assert result.metadata["exit_code"] is None
     sealed = await journal.seal(context.change_set_id or "")
     assert [item.command for item in sealed.execute] == ["pytest"]
     _assert_one_terminal_event(sink)

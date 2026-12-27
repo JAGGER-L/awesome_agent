@@ -90,7 +90,7 @@ than running without a limit.
 
 | Command | What it shows or changes |
 | --- | --- |
-| `/context` | Latest meaningful context manifest, estimates, and budget. |
+| `/context [details]` | See category estimates and the configured total. Add `details` for current and saved input limits, omitted history and up to eight filtered explicit paths. |
 | `/compact` | Summarize eligible older completed Turns for this Thread. |
 | `/workspace` | Display path used to start the active Workspace; Core tracks canonical path and physical identity internally. |
 | `/status` | Product, Thread, model, permission, extension, operation, and change summary. |
@@ -185,6 +185,12 @@ conversation. `/copy` copies the latest completed assistant answer, not an
 active stream or Tool detail.
 
 ## Keyboard Ownership
+
+- When an idle Thread shows folded entries, press Page Up or Ctrl+B to read
+  earlier history. Use Up/Down for lines and Page Up/Page Down or Ctrl+B/Ctrl+F
+  for screens. Escape returns to your draft, even while loading. Enter retries
+  a failed read. This viewer does not send history to the model. A saved
+  summary shows its last covered entry only when one exists.
 
 - Typing `/` opens command candidates. Up/Down changes selection, Tab completes
   the canonical command, Enter submits once, and Escape closes the menu without

@@ -649,12 +649,12 @@ describe("startup state recovery protocol", () => {
         payload: expect.objectContaining({
           interaction_kind: "state_reset",
           choices: [
+            { decision: "deny", label: "Exit", description: undefined },
             {
               decision: "reset_state",
               label: "Reset local state and continue",
               description: undefined,
             },
-            { decision: "deny", label: "Exit", description: undefined },
           ],
         }),
       }),

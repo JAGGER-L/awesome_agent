@@ -70,6 +70,7 @@ class DeepSeekProvider:
             api_key=api_key,
             base_url=DEEPSEEK_OFFICIAL_BASE_URL,
             timeout=timeout_seconds,
+            max_retries=0,
         )
 
     async def stream(

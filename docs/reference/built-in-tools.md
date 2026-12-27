@@ -222,6 +222,10 @@ Apply an exact textual replacement, preserving file mode.
 
 Zero matches returns `not_found`. Multiple matches with `replace_all: false`
 return `conflict`; the tool does not guess which occurrence the model meant.
+Before building the edited text, Awesome checks the UTF-8 byte cost of the
+distinct original and edited snapshots against the remaining ChangeSet
+capacity. On overflow it returns `execution_failed` without recording a
+mutation or changing the file. Split the edit across smaller Turns.
 
 ### `delete`
 
@@ -243,6 +247,13 @@ does not silently broaden from “edit files” to “remove a tree.”
 ## Shell execution: `execute`
 
 Run a host-shell command from a validated workspace directory.
+
+When approval is required, inspect the workspace-relative directory, timeout
+and quoted command. Ink escapes control characters. Use Left/Right to page
+through the full target and Home/End to jump to either end. Up/Down changes
+the decision. Enter defaults to Deny. The 2,000-character activity preview
+may end in an ellipsis. It never shortens the command passed to the runner.
+An unreviewable directory prompt is rejected before launch.
 
 | Argument | Type | Default | Limits/semantics |
 | --- | --- | --- | --- |
@@ -287,6 +298,15 @@ value plus a ten-second cleanup budget. Thus a valid 45-second command is not
 cut off by the ordinary 30-second tool limit. The inner timeout reports
 `timeout` with execution metadata; the outer deadline is a last resort for a
 backend that fails to honor its contract.
+
+A returned shell process can have a nonzero `exit_code` even when the tool
+invocation succeeded. For Agent calls the model receives one JSON object with
+that code, `timed_out`, separately redacted `stdout` and `stderr`, and
+`stdout_truncated` and `stderr_truncated` flags. The flags include both capture
+limits and the 30,000-character JSON limit. A runner timeout returns a tool
+error with unknown exit status and no partial output. Only claim a verification
+passed when the command's observed result meets its success criteria. Direct
+commands keep their existing text and separate status lines.
 
 An execute observation is recorded immediately before runner startup. Argument
 errors, policy hard-denial, and permission denial produce no observation;
@@ -362,6 +382,14 @@ Thread switch, runtime rebuild, permission-mode change, `/web revoke`, `/web
 off`, or exit. Both tools are `non_replayable`, so recovery defaults to Abort
 after an uncertain crash.
 
+Each approved Search or Fetch reserves a unit in the local Turn before the
+provider call. A denial consumes nothing. An interruption after reservation
+may therefore use a unit even if no request reached the service. Recovery
+keeps those reservations. Explicit Retry requires another unit and normal
+permission checks. Counts describe local reservations only. For unfinished
+Turns from an older version, the last saved count cannot establish whether
+an unrecorded request was sent. Choose Abort if in doubt.
+
 Each Search result and Fetch response receives a stable Turn-local source ID
 (`S1`, `S2`, ...), deduped by URL. The model cites it as `[[S1]]`. Unknown IDs
 are rendered as text rather than links and produce a warning. If Web returned
@@ -394,14 +422,12 @@ in [Skills](../extensions/skills.md).
 
 ## Local Memory tools
 
-These appear only when `memory.local_file_memory` is true. Their custom
-`memory.read`/`memory.write` capabilities defer to the Memory policy; they do
-not use the three workspace permission rows and do not prompt. Mutating tool
-descriptions tell the model to call them only for an explicit current-user
-request, but runtime does not semantically classify the conversation to prove
-that request. Runtime enforcement instead requires the matching trusted
-workspace, Agent origin, an active Turn, valid content, and the last observed
-compare-and-swap hash.
+These appear only when `memory.local_file_memory` is true. `memory.read`
+requires no prompt. Every `memory.write` needs a fresh one-time approval,
+including in Full access. The descriptions require an explicit current-user
+request. Runtime checks the matching trusted workspace, Agent origin, active
+Turn, content policy and last observed hash. The proposal shows the scope and
+screened change. It cannot be approved for the whole Thread or auto-replayed.
 
 | Tool | Arguments |
 | --- | --- |

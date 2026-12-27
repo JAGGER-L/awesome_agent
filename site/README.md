@@ -5,9 +5,15 @@ The English/Simplified Chinese pairs under `docs/`, the root architecture pair,
 and `homepage-content.en.json` / `homepage-content.zh-CN.json` remain the
 canonical content sources.
 
-Node.js 22.12 or newer is required. The site self-hosts its Latin and Simplified
+Use Node.js 24 to match the documentation CI job. This site requires at
+least Node.js 22.23.4 for Astro. It self-hosts its Latin and Simplified
 Chinese web fonts so the approved typography does not depend on a third-party
 font CDN at runtime.
+
+The package overrides apply only to SVGO's selector parser and matcher.
+They keep the CSS and DOM dependencies on patched versions. Recheck those
+overrides when updating SVGO. Verify SVG selector matching and run the full
+site build before removing them.
 
 ```text
 npm ci

@@ -10,6 +10,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator
 
 from awesome_agent.core.safe_files import FileFingerprint, FileIdentity
+from awesome_agent.core.skill_names import SKILL_NAME_PATTERN
 
 _TOOL_NAME = re.compile(r"^[a-z][a-z0-9_.-]{0,199}$")
 
@@ -23,7 +24,7 @@ class SkillSource(StrEnum):
 class SkillDescriptor(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     description: str = Field(min_length=1, max_length=500)
     source: SkillSource
     root: Path
@@ -43,7 +44,7 @@ class SkillIdentitySnapshot(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     source: SkillSource
     identity: str = Field(pattern=r"^skill-v1-sha256:[a-f0-9]{64}$")
     allowed_tools: tuple[str, ...] = Field(default=(), max_length=128)

@@ -42,6 +42,8 @@ from awesome_agent.application.contracts import (
     ThreadReadResult,
     ThreadSearchQuery,
     WorkspacePresentation,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
 )
 from awesome_agent.application.middleware import ApplicationOperation
 from awesome_agent.config import CredentialSource, SecretStatus
@@ -137,6 +139,15 @@ class BootstrapAdmissionStub:
         self._overrides = {
             ApplicationOperation.INITIALIZE: initialize,
             ApplicationOperation.RESPOND_INTERACTION: respond,
+            ApplicationOperation.WORKSPACE_TRUST: (
+                None
+                if skills is None
+                else BootstrapRejection(
+                    message="Manage workspace trust before initialization "
+                    "in a separate session",
+                    diagnostic_code="trust_management_requires_uninitialized",
+                )
+            ),
             ApplicationOperation.SKILL_LIST: skills,
             ApplicationOperation.SKILL_INSTALL: skills,
             ApplicationOperation.SKILL_REMOVE: skills,
@@ -274,6 +285,19 @@ class Facade:
                 model_catalog=MODEL_CATALOG,
                 configuration_valid=True,
                 secret_status=SecretStatus(),
+            )
+        )
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]:
+        del request
+        return ApplicationResult.success(
+            WorkspaceTrustResult(
+                workspace_key="ws_" + "a" * 32,
+                canonical_path="C:\\workspace",
+                trusted=False,
+                revoked=False,
             )
         )
 

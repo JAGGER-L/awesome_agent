@@ -24,6 +24,7 @@ from awesome_agent.conversation import (
     ThreadEntry,
     ThreadEntryKind,
     ThreadLineage,
+    ThreadListPage,
     ThreadTitleSource,
     ThreadView,
     Turn,
@@ -239,6 +240,78 @@ def conversation_service(
         on_thread_selected=on_thread_selected,
         selected_thread_id=stub.thread.id if selected else None,
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "arguments",
+    [(), (" ",), ("x" * 201,), ("x", ""), ("x", "a" * 129), ("a", "b", "c")],
+)
+async def test_search_validates_arguments_before_reading_or_switching(
+    arguments: tuple[str, ...],
+) -> None:
+    service = conversation_service(active=False)
+    outcome = await service.search(
+        CommandIntent(name=CommandName.SEARCH, arguments=arguments)
+    )
+    assert outcome.kind == "error"
+    assert outcome.code == "invalid_arguments"
+    assert service.current_thread_id is None
+
+
+@pytest.mark.asyncio
+async def test_search_rechecks_a_prior_match_and_only_notifies_after_transition() -> (
+    None
+):
+    class SearchStub(ConversationStub):
+        matches = False
+
+        async def search_thread_page(
+            self, workspace_key: str, *, query: str, cursor: None, limit: int
+        ) -> ThreadListPage:
+            assert (workspace_key, query, cursor, limit) == (
+                "workspace_1",
+                "two words",
+                None,
+                50,
+            )
+            return ThreadListPage(threads=(self.thread,))
+
+        async def thread_matches_search(
+            self, workspace_key: str, *, query: str, thread_id: str
+        ) -> bool:
+            assert (workspace_key, query, thread_id) == (
+                "workspace_1",
+                "two words",
+                self.thread.id,
+            )
+            return self.matches
+
+    stub = SearchStub()
+    selected: list[str | None] = []
+    service = conversation_service(
+        active=False,
+        conversation=stub,
+        on_thread_selected=lambda: selected.append(service.current_thread_id),
+    )
+    options = await service.search(
+        CommandIntent(name=CommandName.SEARCH, arguments=(" two words ",))
+    )
+    assert options.kind == "interaction" and isinstance(
+        options.interaction, CommandSelection
+    )
+    [item] = options.interaction.options
+    intent = CommandIntent(
+        name=CommandName.SEARCH, arguments=(" two words ", item.value)
+    )
+    stale = await service.search(intent)
+    assert stale.kind == "error" and stale.code == "thread_not_found"
+    assert service.current_thread_id is None and not selected
+    stub.matches = True
+    resumed = await service.search(intent)
+    assert resumed.kind == "result" and resumed.payload.kind == "thread_transition"
+    assert resumed.payload.transition.reason == "resume"
+    assert selected == [stub.thread.id]
 
 
 @pytest.mark.asyncio

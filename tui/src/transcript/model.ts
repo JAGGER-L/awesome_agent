@@ -5,6 +5,7 @@ export type ChangeDelta =
   MethodValue["thread.read"]["change_sets"][number]["changes"][number];
 
 export interface BlockBase {
+  readonly owner?: string;
   readonly key: string;
   readonly kind: string;
 }
@@ -50,6 +51,7 @@ export interface ToolGroupBlock extends BlockBase {
 }
 export interface ChangeSummaryBlock extends BlockBase {
   readonly kind: "change";
+  readonly audit_missing?: boolean;
   readonly change_set_id: string;
   readonly lifecycle: string;
   readonly changes: readonly ChangeDelta[];
@@ -86,6 +88,7 @@ export interface ErrorBlock extends BlockBase {
 }
 export interface OmittedHistoryBlock extends BlockBase {
   readonly kind: "omitted_history";
+  readonly before_sequence?: number;
   readonly message: string;
 }
 

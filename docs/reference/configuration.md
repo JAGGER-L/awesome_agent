@@ -146,16 +146,28 @@ ownership and backup guidance.
 | --- | ---: | ---: | --- |
 | `model_calls` | 32 | 1–256 | Provider calls in one Turn, including compression/distillation calls where applicable |
 | `tool_calls` | 64 | 1–512 | Tool calls in one Turn |
-| `provider_retries` | 2 | 0–6 | Retries after the first Provider attempt |
+| `provider_retries` | 2 | 0–6 | Additional attempts shared across generation, compression and distillation in one Turn |
 | `compressions` | 2 | 0–10 | Context compression passes in one Turn |
 | `active_execution_seconds` | 1,800 | 1–21,600 | Active foreground execution time for one Turn |
-| `total_context_tokens` | 262,144 | any positive integer | Requested total context budget before the model profile and input allocation reduce it |
+| `total_context_tokens` | 262,144 | positive integer, subject to the allocation check below | Requested total context budget before the model profile and input allocation reduce it |
 | `web_requests` | 8 | 0–8 | Maximum Web requests reserved for one Turn; a workspace may only lower it |
 
 A budget is a circuit breaker, not a target. A Turn may finish far below it.
 `total_context_tokens` is capped again by the selected model profile; the Context
 Builder reserves output/headroom before allocating effective input. Provider
-retries do not make non-idempotent tools repeat.
+retries do not make non-idempotent tools repeat. Each retry also counts toward
+`model_calls`. Set `provider_retries: 0` for one attempt per request. Managed
+SDK clients perform no internal retries. Checking a model credential is a
+separate single request with a default 10-second timeout and up to 5 seconds
+for client cleanup.
+
+For current models, the merged total must be at least 36,411 to leave
+positive input and a positive compression threshold. The output reserve is
+up to 32,768 and the safety reserve is 10% rounded down. At the minimum only
+two input tokens remain. Actual tasks need additional room for instructions,
+tools and user input. If the check fails, Awesome keeps diagnostics available
+and blocks model tasks, including `/compact`, `/retry` and recovery Retry.
+The original configuration stays unchanged.
 
 ### `web`
 
@@ -195,15 +207,16 @@ identity than recall needs. Full behavior and policy are in
 ### `skills`
 
 `skills.disabled` is a unique list of names matching
-`[a-z][a-z0-9_-]{0,63}`. A disabled name applies across Workspace, User, and
+`[a-z][a-z0-9-]{0,63}`. A disabled name applies across Workspace, User, and
 Bundled sources. If both user and workspace documents disable Skills, the
 effective set is their union. See [Skills](../extensions/skills.md).
 
-There is a current grammar mismatch: configuration accepts `_`, but discoverable
-and selectable Skill names allow only lowercase letters, digits, and `-`. A
-disabled entry containing `_` is therefore valid configuration that cannot
-match any actual Skill. Use hyphenated names; aligning these validators is a
-runtime contract-hardening task.
+This is the same grammar used by discovery, installation, selection and
+removal. Use quoted strings for names such as `"yes"`. A previous
+`skills.disabled` entry containing `_` now stops configuration loading with
+`configuration_invalid`. Verify the intended name in `SKILL.md` and edit
+the affected user or workspace list before restarting. No name is rewritten
+automatically. MCP server IDs still allow underscores.
 
 ### `mcp_servers`
 

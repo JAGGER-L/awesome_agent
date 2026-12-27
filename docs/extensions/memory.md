@@ -145,19 +145,39 @@ Local Memory tools appear only while local Memory is enabled:
 `memory_list`, `memory_add`, `memory_replace`, and `memory_remove`. Agent-driven
 writes are described to the model as valid only for an explicit current-user
 request. That is a model-facing instruction, not a runtime semantic classifier.
-At runtime, mutations require the matching trusted workspace, Agent origin, and
-an active Turn, then pass content policy and compare-and-swap checks. Their
-`memory.read` and `memory.write` capabilities do not prompt through the three
-workspace permission modes.
+At runtime, mutations require the matching trusted workspace, Agent origin,
+and an active Turn. Reads stay available without a prompt. **Each Agent change
+now needs Allow once**, even in Full access or after allowing all file edits.
+The default is Deny. Check the action, scope (user applies across workspaces),
+entry ID where applicable, and the screened before/after fields. Older content
+that fails screening stays hidden. A rejected proposal is never submitted for
+review. Deny if you cannot verify the change.
+
+The preview is for the current interaction only and is excluded from the tool
+audit summary. Your terminal scrollback can retain it. The model's arguments
+may still occur in checkpoints. Approval does not skip the final content and
+hash checks. A crash with an uncertain change defaults to Abort. Retry never
+inherits approval, and a stale hash stops a repeated write. Direct `/memory`
+commands still express your intent without an extra prompt. Headless runs that
+need approval cancel and exit 3 when cancellation is confirmed. No change to
+your configuration or memory files is needed to upgrade.
 
 ## What reaches the model
 
 At Turn preparation, Awesome snapshots both local documents. Local entries are
-deduplicated in `user` then `workspace` order. If Mem0 is enabled, the current
-natural-language input becomes the search query; cloud results duplicating
-managed local entries are removed. Handwritten Markdown outside the managed
+deduplicated in `user` then `workspace` order. Enabling Mem0 persists across sessions
+and workspaces. Eligible current natural-language input becomes an automatic
+search query. Cloud results duplicating managed local entries are removed. Handwritten Markdown outside the managed
 marker region still reaches local context but is not part of the Mem0
 deduplication input, so equivalent handwritten and cloud text can both appear.
+
+Both automatic recall and `/memory mem0 search` check the whole query locally.
+Queries over 2,000 characters or matching sensitive data, private paths, fenced
+code or command-output patterns are skipped as a whole (`mem0_query_filtered`).
+Filtered task text also skips optional post-answer distillation and cloud writes.
+The main model still receives its normal task input. Detection is heuristic.
+Use `/memory mem0 off` to stop future use. Turning it off keeps stored records.
+Use `/memory mem0 remove <id>` while enabled to remove a scoped record.
 
 Local and cloud failures deliberately differ. When local Memory is enabled, an
 invalid or unreadable `USER.md` or `MEMORY.md` propagates from snapshot capture
@@ -197,7 +217,7 @@ context. Inspect the realized manifest with `/context`.
 
 After a successful final answer, and only when Turn budget remains, Awesome may
 use at most one additional model call to extract up to five stable facts. The
-distiller receives redacted slices of the current user text (up to 4,000
+distiller receives redacted slices of eligible current user text (up to 2,000
 characters) and final answer (up to 8,000 characters), not the entire
 conversation or raw tool transcript.
 

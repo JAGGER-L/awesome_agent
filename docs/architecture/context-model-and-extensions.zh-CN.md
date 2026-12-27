@@ -59,6 +59,12 @@ Context 代码不能导入 Application 或提供商实现。Agent 代码不能�
 并应用 `context/tokens.py` 中的压缩阈值。精确 tokenization 仍是估算，因此系统会留出
 余量，而不会宣称计数与提供商完全一致。
 
+每次发出模型请求前，Agent 会加上实际提供的工具定义估算值。禁用工具的收尾请求不占这部分额度。
+检查点仍只记录消息估算值。收到工具批次以及每次追加结果后都会检查容量，可在本地重选
+可选历史，保留冻结来源和完整工具链。强制内容仍然放不下时，以 `context_unrecoverable`
+结束，停止后续工具和模型调用。一批工具使输入跨过阈值时，可在最后一个结果到达后请求压缩。
+恢复时复核同一消息估算值。完整的终态回答属于输出，无须再次占用输入额度。
+
 长期 memory 是可选项，其额度最多为 16,384 token 与生效输入上限 10% 二者中的较小值。
 该额度如下分配：
 
@@ -68,7 +74,10 @@ Context 代码不能导入 Application 或提供商实现。Agent 代码不能�
 | 工作区 memory | 50% | 8,192 tokens |
 | Mem0 | 25% | 4,096 tokens |
 
-可选来源会受到其来源预算和剩余容量的双重截断。Mandatory 来源则按完整内容计量。
+选取顺序和渲染顺序分开。先为强制来源预留容量，再从新到旧选择完整的 Turn 问答对，
+接着从新到旧选择完整的直接命令记录。每组遇到第一项放不下的记录就停止选取。
+入选条目按序列正序渲染。其他可选来源使用剩余额度并受各自上限约束。
+警告会说明省略的历史条目数量和序号范围。强制来源按完整内容计量。
 显式路径快照在 Turn 捕获时共享最多 25% 的生效输入预算，并分别受到文件、行数、
 目录项和路径数量上限约束。
 
@@ -166,6 +175,11 @@ Application 状态。Candidate retirement 会关闭内部持有的 client；注�
 模型 Turn。一旦文本、reasoning 或工具调用已经可见，透明重放会复制可观察工作，因此
 被禁止。
 
+受管客户端禁用 SDK 重试。网关从 0.5 秒开始指数退避，至少等待有效的 Retry-After
+指定时间（秒数或 HTTP 日期，备选 Retry-After-Ms）。若提示超过默认 8 秒的单次等待
+上限，网关立即返回失败。图或压缩器可在重试事件处停止，避免继续等待和发送。
+重试计数反映本地尝试，不能证明提供商已收到请求或已扣费。
+
 Catalog 只描述受支持模型，不构造 client。具体 factory 与 adapter dispatch 仍位于
 `providers/`，显式保留官方 endpoint `https://api.deepseek.com`、
 `https://api.moonshot.cn/v1` 与 `https://api.moonshot.ai/v1`。这不是 provider registry 或
@@ -188,6 +202,11 @@ Provider factory 组合起来。
 Skills 提供有界的指令包。发现优先级依次为 bundled、user、workspace；后出现的同名来源
 会遮蔽先前 descriptor，并产生诊断。禁用的名称会被排除。每个有效 descriptor 都会获得
 版本化 identity，由规范化 metadata、已固定的 `SKILL.md` fingerprint 与内容派生。
+
+禁用列表、选择和冻结身份快照共用 `core/skill_names.py` 的 Skill 名称规则。
+清单加载器拒绝重复键及非字符串键，文本字段和工具名不会被强制转换成字符串。
+高优先级包存在这类类型或键错误时，低优先级的同名副本暂不生效。
+诊断只给修复建议，不回显违规值。
 
 Workspace Skills 的路径由受信项目控制，因此处理更严格：
 

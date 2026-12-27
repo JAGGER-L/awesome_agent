@@ -35,6 +35,8 @@ from awesome_agent.application.contracts import (
     ThreadReadResult,
     ThreadSearchQuery,
     WorkspacePresentation,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
     thread_display_id,
 )
 from awesome_agent.application.errors import ApplicationFailure
@@ -45,6 +47,8 @@ from awesome_agent.application.middleware import (
     compose_middleware,
 )
 from awesome_agent.core.cancellation import finish_cancellation_safe
+from awesome_agent.core.changes.errors import PendingMutationConflict
+from awesome_agent.storage.checkpoints import CheckpointUnavailable
 from awesome_agent.storage.compatibility import ApplicationStateUnavailable
 
 
@@ -55,6 +59,10 @@ class ApplicationFacade(Protocol):
     ) -> BootstrapRejection | None: ...
 
     async def initialize(self) -> ApplicationResult[InitializeResult]: ...
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]: ...
 
     async def list_skills(self) -> ApplicationResult[SkillListResult]: ...
 
@@ -118,6 +126,10 @@ class ApplicationFacade(Protocol):
 
 class _ApplicationBackend(Protocol):
     async def initialize_application(self) -> InitializeResult: ...
+
+    async def manage_workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> WorkspaceTrustResult: ...
 
     async def list_skill_packages(self) -> SkillListResult: ...
 
@@ -233,6 +245,14 @@ class LocalApplication:
                 self._backend.initialize_application
             )
         return self._initialize_result
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]:
+        return await self._invoke_preinitialize(
+            ApplicationOperation.WORKSPACE_TRUST,
+            lambda: self._backend.manage_workspace_trust(request),
+        )
 
     async def list_skills(self) -> ApplicationResult[SkillListResult]:
         return await self._invoke_preinitialize(
@@ -397,6 +417,29 @@ class LocalApplication:
             return ApplicationResult.success(await call())
         except ApplicationFailure as failure:
             return ApplicationResult.failure(failure.error)
+        except PendingMutationConflict:
+            return ApplicationResult.failure(
+                ProductError(
+                    code=ProductErrorCode.RECOVERY_REQUIRED,
+                    message=(
+                        "A pending file change conflicts with the workspace. "
+                        "Back up files and state before resolving the conflict. "
+                        "Do not retry tools or reset state."
+                    ),
+                    retryable=False,
+                )
+            )
+        except CheckpointUnavailable:
+            return ApplicationResult.failure(
+                ProductError(
+                    code=ProductErrorCode.STATE_UNAVAILABLE,
+                    message=(
+                        "The checkpoint store is unavailable. Check disk space, "
+                        "permissions and file locks, then restart Awesome."
+                    ),
+                    retryable=True,
+                )
+            )
         except ApplicationStateUnavailable:
             return ApplicationResult.failure(
                 ProductError(
@@ -508,5 +551,7 @@ __all__ = [
     "ThreadReadResult",
     "ThreadSearchQuery",
     "WorkspacePresentation",
+    "WorkspaceTrustRequest",
+    "WorkspaceTrustResult",
     "thread_display_id",
 ]

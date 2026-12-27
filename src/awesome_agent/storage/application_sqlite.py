@@ -149,7 +149,7 @@ class ApplicationSQLite:
 
         await self._submit(self._initialize_on_worker, durable=True)
 
-    async def reset(self, lease: StateLease) -> None:
+    async def reset(self, lease: StateLease) -> Path | None:
         """Replace local state under an exclusive lease and reopen the connection."""
 
         if not lease.active or lease.mode is not StateLeaseMode.EXCLUSIVE:
@@ -158,12 +158,13 @@ class ApplicationSQLite:
         if expected_path != self._path:
             raise ValueError("State lease does not own this Application database.")
 
-        def reset_on_worker() -> None:
+        def reset_on_worker() -> Path | None:
             self._close_connection_on_worker()
-            reset_local_state(lease)
+            retired = reset_local_state(lease)
             self._open_connection_on_worker()
+            return retired
 
-        await self._submit(reset_on_worker, durable=True)
+        return await self._submit(reset_on_worker, durable=True)
 
     async def migrate(self, lease: StateLease) -> Path | None:
         """Back up and migrate state under one validated exclusive lease."""

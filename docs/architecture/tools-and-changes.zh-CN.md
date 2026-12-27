@@ -93,15 +93,19 @@ admission 与 capability policy 回答不同问题：admission 判断这一项�
 原始取消。忽略取消的 handler task 只有在其宽限期限结束后才会被 detach，其结果仍会被
 消费，避免泄漏 task exception。
 
-工具内容进入 Agent state 或 transcript 前会受到边界约束。审计 summary 只保留参数名，
-不保留原始参数值。
+工具内容进入 Agent state 或 transcript 前会受到边界约束。审计摘要只保留本地
+输入模型声明的字段名。包含动态或未知字段时只保存数量，省略参数值和本地审批预览。
+
+策略返回 Ask 后，注册项可以异步解析仅用于本次审批的目标。Memory 读取当前条目，等待
+用户期间不持锁。Handler 在修改前复检开关、权限、适用的内容策略与预期哈希。
+三种工作区模式都不授予 `memory.write`。读取使用免审批的 `memory.read`。
 
 ## 重放安全性
 
 Replay safety 是注册 metadata，而不是由恢复流程推断的属性。只有受管本地语义能够证明
 重复调用安全的 built-in 才可标记为 replayable；读取工具满足这一条件。文件修改工具不
 满足：崩溃后再次 edit、overwrite 或 delete 可能作用于新的文件系统状态，即使 Change
-Journal 已经记录首次作用。因此它们属于 non-replayable，MCP、Web、shell 与其它外部或
+Journal 已经记录首次作用。因此它们属于 non-replayable，记忆修改、MCP、Web、shell 与其它外部或
 未分类作用同样如此。Dispatch 后崩溃会默认 Abort，不会重复该操作。恢复会在当前 Runtime
 Registry 中查找同名工具，并消费该注册项的 metadata。Replayable 工作可以继续；
 non-replayable、metadata 缺失或未知时会 fail closed，进入恢复 interaction，绝不自动重试。
@@ -253,7 +257,9 @@ FileChange。Mutation ID 使“记录已提交但 pending 清理未提交”场�
 
 ## Undo 与 redo 事务
 
-Undo/redo 会合并同一路径的重复变更，在同一棵固定工作区树中绑定所有目标，并在修改任何
+合并同一路径的重复变更前，Undo/redo 会检查相邻记录的存在性、节点类型、内容摘要与权限位。
+创建后删除的路径也必须通过检查。出现断链时，在写入任何意图前拒绝整组操作。
+记录连续时，Core 会合并重复变更，在同一棵固定工作区树中绑定所有目标，并在修改任何
 内容前检查每个当前快照。
 
 ```text

@@ -79,6 +79,11 @@ Activation acquires both path-key and physical-entity leases. It then rechecks
 the opened root identity. A pathname replacement or alternate alias cannot
 create a second live session that treats the first session's Turn as crashed.
 
+The pre-initialize trust method can inspect this directory or remove its
+exact saved key. It cannot grant trust or accept a path. Revocation fails
+while the path or entity is active. Activation checks for revocation under
+both leases. A later explicit grant can enable the saved extensions again.
+
 Persistent trust is keyed by the canonical workspace path. Physical identity
 and the path/entity leases are live-session guards, not part of the durable
 trust record. Neither form of binding grants authority to arbitrary content
@@ -252,7 +257,8 @@ not silently fall back to another source.
 
 Secret values are represented with secret-aware types at configuration
 boundaries and redacted from supported event/output paths. Tool audit records
-argument names rather than raw values. Direct command/output persistence runs
+locally declared argument names or a count for dynamic keys. It excludes
+argument values and approval previews. Direct command/output persistence runs
 through redaction and length bounds.
 
 Redaction is defense in depth, not data-loss prevention. An approved shell

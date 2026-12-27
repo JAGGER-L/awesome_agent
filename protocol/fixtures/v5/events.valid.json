@@ -304,12 +304,12 @@
       "payload": {
         "choices": [
           {
-            "decision": "reset_state",
-            "label": "Reset local state and continue"
-          },
-          {
             "decision": "deny",
             "label": "Exit"
+          },
+          {
+            "decision": "reset_state",
+            "label": "Reset local state and continue"
           }
         ],
         "interaction_id": "interaction_state_reset",

@@ -35,6 +35,7 @@ type ObservationOutcome = Literal[
 
 class ApplicationOperation(StrEnum):
     INITIALIZE = "initialize"
+    WORKSPACE_TRUST = "workspace.trust"
     SKILL_LIST = "skill.list"
     SKILL_INSTALL = "skill.install"
     SKILL_REMOVE = "skill.remove"

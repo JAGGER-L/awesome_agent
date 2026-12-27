@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Protocol
 from pydantic import JsonValue
 
 from awesome_agent.conversation.models import (
+    RecoveryCandidate,
     Thread,
     ThreadEntry,
     ThreadListPage,
@@ -83,6 +84,9 @@ class ConversationStore(Protocol):
         updated_at: datetime,
     ) -> Thread: ...
     async def list_threads(self, workspace_key: str) -> Sequence[Thread]: ...
+    async def recovery_candidates(
+        self, workspace_key: str, *, checkpoint_ids: frozenset[str] | None
+    ) -> Sequence[RecoveryCandidate]: ...
     async def match_threads(
         self,
         workspace_key: str,
@@ -138,6 +142,15 @@ class ConversationStore(Protocol):
         automatic_title: str | None,
         updated_at: datetime,
     ) -> Turn: ...
+    async def reserve_web_request(
+        self,
+        turn_id: str,
+        *,
+        thread_id: str,
+        workspace_key: str,
+        count: int,
+        updated_at: datetime,
+    ) -> bool: ...
     async def update_in_progress_turn(
         self,
         turn: Turn,

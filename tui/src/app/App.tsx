@@ -29,9 +29,11 @@ import { searchCommands } from "../commands/search.js";
 import { CommandMenu } from "../components/CommandMenu.js";
 import { AuthPicker } from "../components/AuthPicker.js";
 import { Composer } from "../components/Composer.js";
+import { HistoryReader } from "./HistoryReader.js";
 import { InteractionPrompt } from "../components/InteractionPrompt.js";
 import { Picker } from "../components/Picker.js";
 import { PendingInputList } from "../components/PendingInputList.js";
+import { visibleControls } from "../layout/literal.js";
 import { ProviderSetupNotice } from "../components/ProviderSetupNotice.js";
 import { SecretInput } from "../components/SecretInput.js";
 import { StatusLine } from "../components/StatusLine.js";
@@ -188,7 +190,15 @@ export function App({
       }
     : undefined;
   const application = state.application;
+  const configurationError =
+    application?.configuration_valid === false
+      ? visibleControls(
+          application.configuration_diagnostics[0] ??
+            "Invalid configuration. Check /doctor.",
+        )
+      : undefined;
   const providerSetupVisible =
+    !configurationError &&
     providerSetupRequired &&
     (application?.model_catalog.providers.every(
       (provider) =>
@@ -707,6 +717,56 @@ export function App({
     ],
   );
 
+  const [reader, setReader] = useState<{
+    generation: number;
+    threadId: string;
+    before: number;
+  }>();
+  const historyReady =
+    ui.mode.kind === "composer" &&
+    !ui.composerSubmitting &&
+    !exiting &&
+    !cancelling &&
+    !state.pending_interaction &&
+    state.active_operation?.status !== "active" &&
+    awaitingOperationId === undefined &&
+    pendingInputs.items.length === 0 &&
+    !drainingInput;
+  const threadId = state.thread?.view.thread.id;
+  const before =
+    historic[0]?.kind === "omitted_history"
+      ? historic[0].before_sequence
+      : undefined;
+  const readerVisible =
+    reader &&
+    historyReady &&
+    reader.generation === state.thread_generation &&
+    reader.threadId === threadId &&
+    reader.before === before;
+  useEffect(() => {
+    if (reader && !readerVisible) setReader(undefined);
+  }, [reader, readerVisible]);
+
+  const openHistory = useCallback(() => {
+    if (!controller || !historyReady || !threadId || !before) {
+      dispatch({
+        type: "notice.set",
+        message: historyReady
+          ? "No earlier page available."
+          : "History is available when the thread is idle.",
+      });
+      return;
+    }
+    setReader({ generation: state.thread_generation, threadId, before });
+  }, [
+    controller,
+    historyReady,
+    threadId,
+    before,
+    state.thread_generation,
+    dispatch,
+  ]);
+
   const handleTerminalInput = useCallback(
     (input: string, key: TerminalKey) => {
       const routed = routeTerminalKey(
@@ -721,6 +781,7 @@ export function App({
         onSubmit: () => runTerminalAction(submitComposer),
         onSelect: () => runTerminalAction(selectCurrent),
         onCommandComplete: completeCommand,
+        onHistory: openHistory,
         onQueueRecall: () => {
           const recalled = pendingInputs.recallTail();
           if (!recalled) return;
@@ -729,6 +790,21 @@ export function App({
             action: { type: "replace", value: recalled.raw },
           });
           dispatch({ type: "notice.clear" });
+        },
+        onRecoveryExit: () => {
+          const mode = uiRef.current.mode;
+          if (
+            mode.kind !== "approval" ||
+            mode.submitting ||
+            mode.exitSelection !== 1 ||
+            mode.interaction.interaction_kind !== "recovery_decision" ||
+            !lifecycle
+          )
+            return;
+          dispatch({ type: "mode.approval.submitting", submitting: true });
+          runTerminalAction(async () => {
+            await lifecycle.requestExit("quit_command");
+          });
         },
         onDeny: () => {
           const mode = uiRef.current.mode;
@@ -748,6 +824,8 @@ export function App({
     },
     [
       handleLifecycle,
+      lifecycle,
+      openHistory,
       completeCommand,
       dispatch,
       interactions,
@@ -759,9 +837,25 @@ export function App({
     ],
   );
 
+  if (readerVisible && controller && state.thread) {
+    return (
+      <HistoryReader
+        controller={controller}
+        thread={state.thread.view.thread}
+        before={reader.before}
+        columns={columns}
+        onClose={() => setReader(undefined)}
+        reportFatal={reportFatal}
+      />
+    );
+  }
+
   const inputSurface = cancelling ? null : ui.mode.kind === "approval" ? (
     <InteractionPrompt
       interaction={ui.mode.interaction}
+      width={columns}
+      reviewPage={ui.mode.reviewPage ?? 0}
+      exitSelection={ui.mode.exitSelection}
       selected={ui.mode.selected}
       submitting={ui.mode.submitting}
       {...(ui.mode.message === undefined ? {} : { message: ui.mode.message })}
@@ -800,6 +894,9 @@ export function App({
   const noticeSurface = exiting ? null : (
     <>
       {ui.notice ? <Text>{ui.notice}</Text> : null}
+      {configurationError && ui.mode.kind !== "secret" ? (
+        <Text>{configurationError}</Text>
+      ) : null}
       {providerSetupVisible && ui.mode.kind !== "secret" ? (
         <ProviderSetupNotice />
       ) : null}
@@ -885,8 +982,10 @@ function handleTerminalIntent(
     readonly onSubmit: () => void;
     readonly onSelect: () => void;
     readonly onCommandComplete: () => void;
+    readonly onHistory: () => void;
     readonly onQueueRecall: () => void;
     readonly onDeny: () => void;
+    readonly onRecoveryExit: () => void;
     readonly onSecretSubmit: () => void;
     readonly onLifecycle: (input: string, key: TerminalKey) => void;
   },
@@ -903,6 +1002,18 @@ function handleTerminalIntent(
       break;
     case "selection.confirm":
       handlers.onSelect();
+      break;
+    case "approval.review":
+      handlers.dispatch({ type: "mode.approval.review", page: intent.page });
+      break;
+    case "recovery.options":
+      handlers.dispatch({
+        type: "mode.recovery.options",
+        selected: intent.selected,
+      });
+      break;
+    case "recovery.exit":
+      handlers.onRecoveryExit();
       break;
     case "approval.deny":
       handlers.onDeny();
@@ -927,6 +1038,9 @@ function handleTerminalIntent(
       break;
     case "composer.submit":
       handlers.onSubmit();
+      break;
+    case "history.open":
+      handlers.onHistory();
       break;
     case "queue.recall":
       handlers.onQueueRecall();

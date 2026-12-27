@@ -97,6 +97,40 @@ def _serialized_identity(identity: FileIdentity) -> dict[str, int | bool]:
     }
 
 
+def test_ambiguous_install_cannot_replace_legacy_package_and_explicit_fix_works(
+    tmp_path: Path,
+) -> None:
+    manager = _manager(tmp_path)
+    legacy = _skill_directory(
+        tmp_path / "home" / "skills" / "review-api", name="review-api", description="12"
+    )
+    before = (legacy / "SKILL.md").read_bytes()
+    assert not manager.list()
+    bad = _skill_directory(
+        tmp_path / "candidate", name="review-api", description="true"
+    )
+    with pytest.raises(SkillPackageError) as rejected:
+        manager.install(bad, replace=True)
+    assert rejected.value.code == "invalid_package"
+    assert (legacy / "SKILL.md").read_bytes() == before
+    fixed = _skill_directory(tmp_path / "fixed", name="review-api", description='"12"')
+    assert manager.install(fixed, replace=True).action is SkillPackageAction.REPLACED
+    [installed] = manager.list()
+    assert installed.name == "review-api" and installed.description == "12"
+    assert manager.remove("review-api").action is SkillPackageAction.REMOVED
+
+
+def test_underscores_are_never_skill_identities(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    candidate = _skill_directory(tmp_path / "candidate", name="review_api")
+    with pytest.raises(SkillPackageError) as invalid:
+        manager.install(candidate)
+    assert invalid.value.code == "invalid_package"
+    with pytest.raises(SkillPackageError) as removal:
+        manager.remove("review_api")
+    assert removal.value.code == "invalid_package"
+
+
 def test_directory_install_list_and_quarantined_remove(tmp_path: Path) -> None:
     source = _skill_directory(tmp_path / "source")
     manager = _manager(tmp_path)

@@ -27,6 +27,8 @@ from awesome_agent.application.contracts import (
     ThreadReadResult,
     ThreadSearchQuery,
     WorkspacePresentation,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
     thread_display_id,
 )
 from awesome_agent.application.errors import ApplicationFailure
@@ -64,5 +66,7 @@ __all__ = [
     "ThreadReadResult",
     "ThreadSearchQuery",
     "WorkspacePresentation",
+    "WorkspaceTrustRequest",
+    "WorkspaceTrustResult",
     "thread_display_id",
 ]

@@ -70,7 +70,7 @@ substring match。它不是全文或相关性搜索，也绝不会跨越活动 W
 
 | 命令 | 显示或更改的内容 |
 | --- | --- |
-| `/context` | 最近有意义的 context manifest、估算和预算。 |
+| `/context [details]` | 查看分类估算和配置总量。加 `details` 可查看当前与快照输入上限、省略的历史条数及最多八个过滤后的显式路径。 |
 | `/compact` | 总结当前 Thread 中符合条件的较早已完成 Turn。 |
 | `/workspace` | 显示用于启动活动 Workspace 的路径；Core 在内部跟踪规范路径和物理身份。 |
 | `/status` | 产品、Thread、模型、权限、扩展、Operation 和变更摘要。 |
@@ -144,6 +144,8 @@ Full access 需要第二次、与 Thread 绑定的确认。Memory 的显式 list
 `/help` 是 transcript 内容而非 modal，因此不会遮住会话。`/copy` 复制最近一个已完成的助手回答，而不是活动 stream 或 Tool 细节。
 
 ## 键盘所有权
+
+- 当前 Thread 空闲且有折叠记录时，按 Page Up 或 Ctrl+B 查看更早的历史。用上下键逐行移动，Page Up/Page Down 或 Ctrl+B/Ctrl+F 翻屏。加载中也可用 Escape 返回原草稿，读取失败可按 Enter 重试。翻页不会把历史发给模型。只有存在已保存摘要时，折叠提示才会标明摘要覆盖到的记录序号。
 
 - 输入 `/` 会打开命令候选项。Up/Down 更改选项，Tab 补全规范命令，Enter 提交一次，Escape 关闭菜单但不替换 draft。
 - 可见的 picker、Trust prompt、Approval prompt 或 Auth prompt 会拥有键盘。Up/Down 选择，Enter 确认，Escape 按相应 interaction 的定义取消或拒绝。

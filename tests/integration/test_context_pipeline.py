@@ -2,14 +2,24 @@ import asyncio
 import copy
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
+from langchain_core.runnables import RunnableConfig
 
-from awesome_agent.agent import AgentRuntimeContext, AgentState, new_agent_state
+from awesome_agent.agent import (
+    AgentRuntimeContext,
+    AgentState,
+    TurnBudget,
+    compile_agent_graph,
+    new_agent_state,
+)
 from awesome_agent.application.command_results import (
     CommandError,
     CommandResult,
+    CompactCommandPayload,
     ContextCommandPayload,
 )
 from awesome_agent.application.commands import CommandIntent, CommandName
@@ -35,21 +45,34 @@ from awesome_agent.context import (
 )
 from awesome_agent.conversation import ConversationService, UsageSummary
 from awesome_agent.core.events import CollectingEventSink, EventEmitter
-from awesome_agent.core.tools import ToolResult, ToolStatus
+from awesome_agent.core.tools import ToolRequest, ToolResult, ToolSpec, ToolStatus
+from awesome_agent.core.tools.context import CapabilityQuotaLedger
 from awesome_agent.core.workspace import resolve_workspace
 from awesome_agent.extensions.skills import SkillLoader, discover_skills
 from awesome_agent.modeling import (
     AssistantMessage,
     GatewayEvent,
+    ModelErrorCode,
+    ModelErrorInfo,
+    ModelGateway,
     ModelIdentitySnapshot,
     ModelMessage,
+    ModelRequest,
+    ModelStreamEvent,
     ModelTurn,
+    ModelUsage,
+    RetryPolicy,
     StopReason,
     ToolCall,
     ToolResultMessage,
     TurnCompleted,
+    TurnFailed,
 )
 from awesome_agent.storage.application_sqlite import ApplicationSQLite
+from awesome_agent.storage.checkpoints import (
+    LangGraphCheckpointStore,
+    sqlite_checkpoint_saver,
+)
 from awesome_agent.storage.conversations import SQLiteConversationRepositories
 
 
@@ -242,11 +265,176 @@ async def test_multi_turn_summary_direct_command_and_paths_are_bounded_and_froze
     assert isinstance(command, CommandResult)
     assert isinstance(command.payload, ContextCommandPayload)
     assert "before" not in command.model_dump_json()
+    details = await context_service.context_command(
+        CommandIntent(name=CommandName.CONTEXT, arguments=("details",)),
+        thread_id=thread.id,
+    )
+    assert isinstance(details, CommandResult)
+    payload = details.payload.model_dump(mode="json")
+    assert payload["kind"] == "context_details"
+    assert payload["snapshot_turn_id"] == turn.id
+    assert payload["snapshot_input_limit"] == payload["current_input_limit"] == 203162
+    assert payload["summary_through"] == 8
+    assert payload["omitted_history_entries"] == 0
+    assert payload["file_count"] == 2
+    assert [item["path"] for item in payload["files"]] == ["note.txt", "dir"]
+    assert "before" not in details.model_dump_json()
+    assert "child" not in details.model_dump_json()
     invalid = await context_service.context_command(
         CommandIntent(name=CommandName.CONTEXT, arguments=("extra",)),
         thread_id=thread.id,
     )
     assert isinstance(invalid, CommandError)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fork", [False, True])
+async def test_small_window_keeps_latest_complete_turn_and_reports_omissions(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    fork: bool,
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    for i in range(4):
+        item = await conversation.begin_turn(
+            thread.id,
+            f"constraint_{i} " + ("保持文件不变" * 75),
+            _config(),
+            client_message_id=f"client_{i}",
+        )
+        await conversation.complete_turn(
+            item.id, f"result_{i} " + ("x = 1\n" * 172), UsageSummary(), "completed"
+        )
+    if fork:
+        branch = await conversation.fork_thread(workspace.key, thread.id)
+        assert branch.summary is None
+        thread = branch.thread
+    config = _config().model_copy(
+        update={"budgets": BudgetConfig(total_context_tokens=38_000)}
+    )
+    turn = await conversation.begin_turn(
+        thread.id, "now", config, client_message_id="client_new"
+    )
+    gateway = SummaryGateway()
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(cast(Any, gateway)),
+        configured_total_tokens=38_000,
+        model_context_limit=262_144,
+        product_instructions="policy",
+    )
+    context.prepare_turn(turn, "now")
+    state = new_agent_state(
+        thread_id=thread.id,
+        turn_id=turn.id,
+        workspace_key=workspace.key,
+        provider=turn.provider,
+        model=turn.model,
+        thinking_enabled=turn.thinking_enabled,
+    )
+    prepared = await context.build(state)
+    history = [
+        (message, item)
+        for message, item in zip(prepared.messages, prepared.manifest, strict=True)
+        if item["kind"] == "recent_turns"
+    ]
+    assert [message.role for message, item in history] == ["user", "assistant"]
+    assert all(not item["truncated"] for message, item in history)
+    assert "constraint_3" in history[0][0].content
+    assert "result_3" in history[1][0].content
+    assert prepared.omitted_history_entries == 6
+    assert prepared.omitted_history_span == (1, 6)
+    await conversation.store_context_manifest(turn.id, prepared.manifest)
+    details = await context.context_command(
+        CommandIntent(name=CommandName.CONTEXT, arguments=("details",)),
+        thread_id=thread.id,
+    )
+    assert isinstance(details, CommandResult)
+    raw = details.payload.model_dump(mode="json")
+    assert raw["omitted_history_entries"] == 6
+    assert raw["snapshot_input_limit"] == 1432
+    assert prepared.messages[-1].content.endswith("now")
+    assert (
+        estimate_messages(prepared.messages) <= prepared.effective_input_limit == 1_432
+    )
+    compacted = await context.compact_thread(
+        thread.id, provider="deepseek", model=turn.model
+    )
+    assert not compacted.attempted and gateway.calls == 0
+    # The terminal answer consumes output space, never a second input window.
+    answer = AssistantMessage(content="字" * 1600)
+    state["context_manifest"] = list(prepared.manifest)
+    state["messages"] = [
+        m.model_dump(mode="json") for m in (*prepared.messages, answer)
+    ]
+    state["context_effective_limit"] = prepared.effective_input_limit
+    state["context_estimated_tokens"] = estimate_messages((*prepared.messages, answer))
+    state["termination_reason"] = "completed"
+    state["final_answer"] = answer.content
+    persisted = turn.model_copy(update={"context_manifest": prepared.manifest})
+    view = await conversation.read_thread(thread.id)
+    assert context.validate_frozen_snapshot(state, turn=persisted, view=view)
+    state["final_answer"] = None
+    assert not context.validate_frozen_snapshot(state, turn=persisted, view=view)
+
+
+@pytest.mark.asyncio
+async def test_compact_obeys_live_limits_and_filters_cancelled_inputs(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    cancelled = await conversation.begin_turn(
+        thread.id, "discarded request", _config(), client_message_id="client_cancelled"
+    )
+    await conversation.cancel_turn(cancelled.id)
+    await conversation.append_direct_command(
+        thread.id, "direct evidence", {"exit_code": 0}
+    )
+    await _complete_turns(conversation, thread.id, 6)
+    requests: list[ModelRequest] = []
+
+    class CapturingSummary(SummaryGateway):
+        async def complete(self, selected: object, request: object) -> ModelTurn:
+            assert isinstance(request, ModelRequest)
+            requests.append(request)
+            return await super().complete(selected, request)
+
+    def service(limit: int) -> ApplicationContextService:
+        return ApplicationContextService(
+            conversation=conversation,
+            workspace=workspace,
+            builder=ContextBuilder(),
+            compressor=ThreadCompressor(cast(Any, CapturingSummary())),
+            configured_total_tokens=262_144,
+            model_context_limit=limit,
+            product_instructions="policy",
+        )
+
+    rejected = await service(36_411).compact_thread(
+        thread.id, provider="deepseek", model=cancelled.model
+    )
+    assert rejected.error_code == "compression_input_too_large"
+    assert not rejected.attempted and not requests
+    assert (await conversation.read_thread(thread.id)).summary is None
+    accepted = await service(38_000).compact_thread(
+        thread.id, provider="deepseek", model=cancelled.model
+    )
+    assert accepted.summary and accepted.summary.covered_entry_sequence == 6
+    assert accepted.summary.covered_turn_count == 2
+    assert len(requests) == 1 and estimate_messages(requests[0].messages) <= 1432
+    assert "discarded request" not in requests[0].messages[-1].content
+    assert "direct evidence" in requests[0].messages[-1].content
 
 
 @pytest.mark.asyncio
@@ -578,6 +766,272 @@ async def test_restart_compression_uses_frozen_sources_without_external_reads(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("size", "restart", "pressure"),
+    [(1, False, False), (2, False, False), (2, True, False), (2, True, True)],
+)
+async def test_graph_compresses_consumed_batch_without_replay(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    size: int,
+    restart: bool,
+    pressure: bool,
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    await _complete_turns(conversation, thread.id, 5)
+    turn = await conversation.begin_turn(
+        thread.id,
+        "inspect",
+        _config().model_copy(
+            update={"budgets": BudgetConfig(total_context_tokens=38000)}
+        )
+        if pressure
+        else _config(),
+        client_message_id="client_batch",
+    )
+    calls = tuple(
+        ToolCall(call_id=f"call_{i}", name="read_file", arguments_json="{}")
+        for i in range(size)
+    )
+    executed: list[str] = []
+    requests: list[ModelRequest] = []
+    summary = SummaryGateway()
+
+    async def stream(
+        selected: object, request: ModelRequest
+    ) -> AsyncIterator[GatewayEvent]:
+        requests.append(request)
+        if not pressure and len(requests) == 2:
+            yield TurnFailed(
+                error=ModelErrorInfo(
+                    code=ModelErrorCode.CONTEXT_LENGTH,
+                    message="too long",
+                    retryable=False,
+                    provider="deepseek",
+                )
+            )
+            return
+        first = len(requests) == 1
+        yield TurnCompleted(
+            turn=ModelTurn(
+                provider="deepseek",
+                model=turn.model,
+                assistant=AssistantMessage(tool_calls=calls)
+                if first
+                else AssistantMessage(content="done"),
+                stop_reason=StopReason.TOOL_CALLS if first else StopReason.COMPLETED,
+            )
+        )
+
+    async def execute(request: ToolRequest, *, context: object) -> ToolResult:
+        executed.append(request.call_id)
+        return ToolResult(
+            call_id=request.call_id,
+            tool_name=request.tool_name,
+            status=ToolStatus.SUCCESS,
+            content="读" * 440 if pressure else f"read {request.call_id}",
+        )
+
+    async def record(manifest: tuple[dict[str, Any], ...]) -> None:
+        await conversation.store_context_manifest(turn.id, manifest)
+
+    def service() -> ApplicationContextService:
+        return ApplicationContextService(
+            conversation=conversation,
+            workspace=workspace,
+            builder=ContextBuilder(),
+            compressor=ThreadCompressor(cast(Any, summary)),
+            configured_total_tokens=262_144,
+            model_context_limit=262_144,
+            product_instructions="frozen policy",
+        )
+
+    def runtime(context: ApplicationContextService) -> AgentRuntimeContext:
+        return AgentRuntimeContext(
+            gateway=cast(Any, SimpleNamespace(stream=stream)),
+            executor=cast(Any, SimpleNamespace(execute=execute)),
+            tool_catalog=lambda: (
+                ToolSpec(
+                    name="read_file",
+                    description="Read",
+                    input_schema={"type": "object"},
+                    capability="workspace.read",
+                    read_only=True,
+                ),
+            ),
+            tool_context_factory=AsyncMock(
+                return_value=SimpleNamespace(
+                    capability_quotas=CapabilityQuotaLedger({"network.read": 0})
+                )
+            ),
+            event_projector=AsyncMock(),
+            context_builder=context.build,
+            compressor=context,
+            rebalance_context=context.rebalance,
+            compression_threshold=1145 if pressure else None,
+            context_snapshot_recorder=record,
+            budget=TurnBudget(),
+            monotonic=lambda: 0.0,
+            context_token_estimator=estimate_messages,
+        )
+
+    context = service()
+    context.prepare_turn(turn, "inspect")
+    initial = new_agent_state(
+        thread_id=thread.id,
+        turn_id=turn.id,
+        workspace_key=workspace.key,
+        provider=turn.provider,
+        model=turn.model,
+        thinking_enabled=turn.thinking_enabled,
+    )
+    config: RunnableConfig = {"configurable": {"thread_id": turn.id}}
+    checkpoints = tmp_path / "graph.db"
+    async with sqlite_checkpoint_saver(checkpoints) as saver:
+        result = await compile_agent_graph(saver).ainvoke(
+            initial,
+            config=config,
+            context=runtime(context),
+            interrupt_before=["compress_context"] if restart else None,
+        )
+    if restart:
+        assert result["compression_requested"] and summary.calls == 0
+        context = service()
+        async with sqlite_checkpoint_saver(checkpoints) as saver:
+            before = await LangGraphCheckpointStore(saver).latest_state(turn.id)
+            assert before is not None
+            if pressure:
+                assert before["compression_reason"] == "automatic"
+                assert before["context_estimated_tokens"] <= 1432
+                assert len(before["context_manifest"]) < len(requests[0].messages)
+            view = await conversation.read_thread(thread.id)
+            persisted = next(item for item in view.turns if item.id == turn.id)
+            assert context.validate_frozen_snapshot(before, turn=persisted, view=view)
+            for bad in ("missing", "reordered", "duplicate", "cursor"):
+                broken = copy.deepcopy(before)
+                if bad == "missing":
+                    broken["tool_results"].pop()
+                elif bad == "reordered":
+                    broken["messages"][-2:] = reversed(broken["messages"][-2:])
+                elif bad == "duplicate":
+                    broken["messages"][-1] = broken["messages"][-2]
+                else:
+                    broken["next_tool_index"] = 0
+                invalid = await context.compress(broken, max_provider_retries=0)
+                assert (
+                    not invalid.attempted
+                    and invalid.error_code == "context_unrecoverable"
+                )
+            assert summary.calls == 0
+            result = await compile_agent_graph(saver).ainvoke(
+                None, config=config, context=runtime(context)
+            )
+    assert result["final_answer"] == "done"
+    assert result["compressions"] == summary.calls == 1
+    if pressure:
+        assert len(requests) == 2
+        assert all(
+            estimate_messages((*request.messages, *request.tools)) <= 1432
+            for request in requests
+        )
+        assert [message.content for message in requests[-1].messages[-size:]] == [
+            "读" * 440
+        ] * size
+    else:
+        assert len(requests) == 3
+        assert requests[1].messages[-size - 1 :] == requests[2].messages[-size - 1 :]
+    assert executed == [call.call_id for call in calls]
+    assert result["pending_tool_calls"] == []
+    assert result["next_tool_index"] == 0
+
+
+@pytest.mark.asyncio
+async def test_generation_and_compression_share_retries_before_next_send(
+    tmp_path: Path, application_database: ApplicationSQLite
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    await _complete_turns(conversation, thread.id, 5)
+    turn = await conversation.begin_turn(
+        thread.id, "inspect", _config(), client_message_id="client_retry"
+    )
+    requests: list[ModelRequest] = []
+    pause = AsyncMock()
+
+    async def send(request: ModelRequest) -> AsyncIterator[ModelStreamEvent]:
+        requests.append(request)
+        if len(requests) == 4:
+            yield TurnCompleted(turn=await SummaryGateway().complete(None, request))
+            return
+        over = len(requests) == 2
+        yield TurnFailed(
+            error=ModelErrorInfo(
+                provider="deepseek",
+                code=ModelErrorCode.CONTEXT_LENGTH
+                if over
+                else ModelErrorCode.TRANSIENT,
+                message="too long" if over else "temporary",
+                retryable=not over,
+            )
+        )
+
+    gateway = ModelGateway(
+        {"deepseek": cast(Any, SimpleNamespace(provider_id="deepseek", stream=send))},
+        retry_policy=RetryPolicy(max_retries=2),
+        sleeper=pause,
+    )
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(gateway),
+        configured_total_tokens=262144,
+        model_context_limit=262144,
+        product_instructions="policy",
+    )
+    context.prepare_turn(turn, "inspect")
+    initial = new_agent_state(
+        thread_id=thread.id,
+        turn_id=turn.id,
+        workspace_key=workspace.key,
+        provider=turn.provider,
+        model=turn.model,
+        thinking_enabled=turn.thinking_enabled,
+    )
+    runtime = AgentRuntimeContext(
+        gateway=gateway,
+        executor=AsyncMock(),
+        tool_catalog=lambda: (),
+        tool_context_factory=AsyncMock(),
+        event_projector=AsyncMock(),
+        context_builder=context.build,
+        compressor=context,
+        budget=TurnBudget(provider_retries=2),
+        monotonic=lambda: 0.0,
+        context_token_estimator=estimate_messages,
+    )
+    async with sqlite_checkpoint_saver(tmp_path / "graph.db") as saver:
+        result = await compile_agent_graph(saver).ainvoke(
+            initial,
+            config={"configurable": {"thread_id": turn.id}},
+            context=runtime,
+        )
+    assert requests[0] == requests[1] and requests[2] == requests[3]
+    assert requests[1] != requests[2]
+    assert result["compressions"] == 1
+    assert result["provider_retries"] == pause.await_count == 2
+    assert result["model_calls"] == len(requests) == 5
+    assert result["termination_reason"] == "provider_retry_budget_exhausted"
+
+
+@pytest.mark.asyncio
 async def test_restart_compression_preserves_and_validates_executed_tool_tail(
     tmp_path: Path,
     application_database: ApplicationSQLite,
@@ -840,6 +1294,9 @@ class NeverGraph:
 
 
 class Checkpoints:
+    async def checkpoint_turn_ids(self) -> frozenset[str]:
+        return frozenset()
+
     async def exists(self, turn_id: str) -> bool:
         return False
 
@@ -913,6 +1370,152 @@ async def test_invalid_explicit_path_fails_turn_before_graph_or_model(
     view = await conversation.read_thread(thread.id)
     assert view.entries[0].content == "inspect @missing.txt"
     assert view.turns[0].error_code == "invalid_explicit_path"
+
+
+@pytest.mark.asyncio
+async def test_context_details_are_bounded_without_source_contents(
+    tmp_path: Path, application_database: ApplicationSQLite
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(SummaryGateway()),
+        configured_total_tokens=262144,
+        model_context_limit=38000,
+        product_instructions="policy",
+    )
+    intent = CommandIntent(name=CommandName.CONTEXT, arguments=("details",))
+    before = await context.context_command(intent, thread_id=thread.id)
+    assert isinstance(before, CommandResult)
+    empty = before.payload.model_dump(mode="json")
+    assert empty["snapshot_turn_id"] is None and empty["current_input_limit"] == 1432
+    turn = await conversation.begin_turn(
+        thread.id, "test", _config(), client_message_id="client_sources"
+    )
+    names = [
+        ".env",
+        "../key",
+        "/tmp/private",
+        "C:/private",
+        "file\\.env",
+        "text\nline",
+        "x" * 200,
+        "last",
+        "extra",
+    ]
+    await conversation.store_context_manifest(
+        turn.id,
+        tuple(
+            {
+                "kind": "explicit_path",
+                "source_id": path,
+                "order": i,
+                "estimated_tokens": i,
+                "truncated": i == 0,
+                "content_hash": "b" * 64,
+            }
+            for i, path in enumerate(names)
+        ),
+    )
+    after = await context.context_command(intent, thread_id=thread.id)
+    assert isinstance(after, CommandResult)
+    shown = after.payload.model_dump(mode="json")
+    assert (
+        shown["file_count"] == 9
+        and len(shown["files"]) == 8
+        and shown["truncated_sources"] == 1
+    )
+    assert all(item["path"] == "[hidden]" for item in shown["files"][:6])
+    assert len(shown["files"][6]["path"]) == 160
+    assert shown["files"][7]["path"] == "last"
+    assert "b" * 64 not in after.model_dump_json()
+    assert (
+        shown["current_input_limit"] == 1432 and shown["snapshot_input_limit"] == 203162
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retries", [0, 2])
+async def test_compact_usage_requires_new_history_and_counts_retries(
+    tmp_path: Path, application_database: ApplicationSQLite, retries: int
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+
+    class CountingSummary(SummaryGateway):
+        async def complete(self, selected: object, request: object) -> ModelTurn:
+            answer = await super().complete(selected, request)
+            return answer.model_copy(
+                update={
+                    "usage": ModelUsage(
+                        input_tokens=17, output_tokens=5, provider_retries=retries
+                    )
+                }
+            )
+
+    gateway = CountingSummary()
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(cast(Any, gateway)),
+        configured_total_tokens=262144,
+        model_context_limit=262144,
+        product_instructions="policy",
+    )
+
+    async def compact() -> CompactCommandPayload:
+        command = await context.compact_command(
+            CommandIntent(name=CommandName.COMPACT),
+            thread_id=thread.id,
+            provider="deepseek",
+            model=_config().model,
+        )
+        assert isinstance(command, CommandResult) and isinstance(
+            command.payload, CompactCommandPayload
+        )
+        return command.payload
+
+    for n in [0, 4]:
+        await _complete_turns(conversation, thread.id, n)
+        empty = await compact()
+        assert empty.usage == UsageSummary()
+        assert empty.old_covered_entry_sequence == empty.new_covered_entry_sequence == 0
+        assert gateway.calls == 0
+    fifth = await conversation.begin_turn(
+        thread.id, "fifth", _config(), client_message_id="client_fifth"
+    )
+    await conversation.complete_turn(fifth.id, "answer", UsageSummary(), "completed")
+    actual = await compact()
+    assert actual.usage == UsageSummary(
+        input_tokens=17,
+        output_tokens=5,
+        provider_retries=retries,
+        compressions=1,
+        model_calls=1 + retries,
+    )
+    assert (actual.old_covered_entry_sequence, actual.new_covered_entry_sequence) == (
+        0,
+        2,
+    )
+    summary = (await conversation.read_thread(thread.id)).summary
+    assert summary is not None and summary.covered_turn_count == 1
+    repeated = await compact()
+    assert repeated.usage == UsageSummary()
+    assert (
+        repeated.old_covered_entry_sequence == repeated.new_covered_entry_sequence == 2
+    )
+    assert (await conversation.read_thread(thread.id)).summary == summary
+    assert gateway.calls == 1
 
 
 @pytest.mark.asyncio

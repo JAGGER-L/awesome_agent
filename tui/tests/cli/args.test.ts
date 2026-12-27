@@ -13,6 +13,14 @@ describe("parseCliIntent", () => {
     [["--continue"], { kind: "continue" }],
     [["--resume"], { kind: "resume-picker" }],
     [
+      ["--resume", "thread_0123456789abcdef0123456789abcdef"],
+      { kind: "resume", threadId: "thread_0123456789abcdef0123456789abcdef" },
+    ],
+    [
+      ["--resume", "a".repeat(128)],
+      { kind: "resume", threadId: "a".repeat(128) },
+    ],
+    [
       ["--resume", "thread_12345678"],
       { kind: "resume", threadId: "thread_12345678" },
     ],
@@ -119,6 +127,19 @@ describe("parseCliIntent", () => {
 
   it.each([
     ["--continue", "--resume"],
+    ["--resume", "--continue"],
+    ["--resume", "--resume"],
+    ["--resume", "--help"],
+    ["--help", "--resume"],
+    ["--resume", "-h"],
+    ["--resume", "--version"],
+    ["--resume", "-V"],
+    ["--resume", "--unknown"],
+    ["--resume", "  --new"],
+    ["--resume", "-"],
+    ["--resume", ""],
+    ["--resume", " \t\u3000"],
+    ["--resume", "a".repeat(129)],
     ["--resume", "one", "two"],
     ["--version", "extra"],
     ["--help", "extra"],

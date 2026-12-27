@@ -573,6 +573,128 @@ async def test_write_file_creates_and_overwrites_utf8_content(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("original", "old", "new"),
+    [
+        ("aa", "a", "b"),
+        ("aaa", "a", "a"),
+        ("aaaa", "aa", "a"),
+        ("aaaa", "a", ""),
+        ("\ufeff中\r\n中", "中", "😊"),
+        ("abc中文abc", "abc", "文"),
+        ("xyxyx", "xy", "longer"),
+        ("x", "x", "测试"),
+    ],
+)
+@pytest.mark.parametrize("headroom", [0, -1])
+async def test_edit_file_preflights_encoded_capture_before_replacing(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    monkeypatch: pytest.MonkeyPatch,
+    original: str,
+    old: str,
+    new: str,
+    headroom: int,
+) -> None:
+    executor, context, journal, workspace, _ = await modifying_fixture(
+        tmp_path, application_database
+    )
+    path = workspace / "target.txt"
+    before = original.encode("utf-8")
+    path.write_bytes(before)
+    expected = original.replace(old, new).encode("utf-8")
+    limit = sum(map(len, {before, expected})) + headroom
+    monkeypatch.setattr(journal_module, "MAX_CHANGESET_BYTES", limit)
+    replacements = []
+
+    class ObservedText(str):
+        def replace(self, *args: Any, **kwargs: Any) -> str:
+            replacements.append(True)
+            return super().replace(*args, **kwargs)
+
+    class ObservedBytes(bytes):
+        def decode(self, encoding: str = "utf-8", errors: str = "strict") -> str:
+            return ObservedText(super().decode(encoding, errors))
+
+    monkeypatch.setattr(
+        tools_filesystem_module.BoundRegularFile,
+        "data",
+        property(lambda value: ObservedBytes(value.snapshot.content)),
+    )
+    pending = AsyncMock()
+    if headroom < 0:
+        monkeypatch.setattr(SQLiteChangeSetStore, "save_pending", pending)
+    result = await executor.execute(
+        ToolRequest(
+            call_id="batch",
+            tool_name="edit_file",
+            arguments={
+                "path": path.name,
+                "old_string": old,
+                "new_string": new,
+                "replace_all": True,
+            },
+        ),
+        context=context,
+    )
+    if headroom < 0:
+        assert result.error and result.error.code is ToolErrorCode.EXECUTION_FAILED
+        assert "smaller" in result.error.message
+        assert not replacements
+        pending.assert_not_called()
+        assert path.read_bytes() == before
+        assert not (await journal.seal(context.change_set_id or "")).files
+        assert not any(p.is_file() for p in (tmp_path / "change-journal").rglob("*"))
+    else:
+        assert result.status is ToolStatus.SUCCESS
+        assert path.read_bytes() == expected
+        assert result.metadata["replacements"] == original.count(old)
+        await journal.seal(context.change_set_id or "")
+
+
+@pytest.mark.asyncio
+async def test_edit_respects_already_captured_snapshots_in_the_same_turn(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    executor, context, journal, workspace, _ = await modifying_fixture(
+        tmp_path, application_database
+    )
+    first = await executor.execute(
+        ToolRequest(
+            call_id="first",
+            tool_name="write_file",
+            arguments={"path": "first.txt", "content": "abc"},
+        ),
+        context=context,
+    )
+    assert first.status is ToolStatus.SUCCESS
+    path = workspace / "second.txt"
+    path.write_bytes(b"a")
+    blobs = tmp_path / "change-journal"
+    saved = {p for p in blobs.rglob("*") if p.is_file()}
+    assert saved
+    # The first file uses three bytes. The second needs one plus three.
+    monkeypatch.setattr(journal_module, "MAX_CHANGESET_BYTES", 6)
+    second = await executor.execute(
+        ToolRequest(
+            call_id="second",
+            tool_name="edit_file",
+            arguments={"path": path.name, "old_string": "a", "new_string": "中"},
+        ),
+        context=context,
+    )
+    assert second.error and second.error.code is ToolErrorCode.EXECUTION_FAILED
+    assert path.read_bytes() == b"a"
+    assert {p for p in blobs.rglob("*") if p.is_file()} == saved
+    assert [
+        change.path
+        for change in (await journal.seal(context.change_set_id or "")).files
+    ] == ["first.txt"]
+
+
+@pytest.mark.asyncio
 async def test_edit_file_replaces_one_exact_occurrence(
     tmp_path: Path,
     application_database: ApplicationSQLite,
@@ -823,6 +945,39 @@ async def test_delete_rejects_windows_rooted_paths_before_filesystem_access(
     assert result.error is not None
     assert result.error.code is ToolErrorCode.WORKSPACE_ESCAPE
     assert (await journal.seal(context.change_set_id or "")).files == []
+
+
+@pytest.mark.asyncio
+async def test_recursive_delete_checks_all_prior_edits_before_removing_any_node(
+    tmp_path: Path, application_database: ApplicationSQLite
+) -> None:
+    executor, context, journal, workspace, _ = await modifying_fixture(
+        tmp_path, application_database
+    )
+    target = workspace / "target"
+    target.mkdir()
+    other = target / "a.txt"
+    other.write_bytes(b"preserve")
+    edited = target / "z.txt"
+    edited.write_bytes(b"A")
+    changed = await executor.execute(
+        ToolRequest(
+            call_id="first",
+            tool_name="edit_file",
+            arguments={"path": "target/z.txt", "old_string": "A", "new_string": "B"},
+        ),
+        context=context,
+    )
+    assert changed.status is ToolStatus.SUCCESS
+    edited.write_bytes(b"C")
+    result = await executor.execute(
+        ToolRequest(call_id="second", tool_name="delete", arguments={"path": "target"}),
+        context=context,
+    )
+    assert result.error is not None and result.error.code is ToolErrorCode.CONFLICT
+    assert edited.read_bytes() == b"C"
+    assert other.read_bytes() == b"preserve"
+    assert len((await journal.seal(context.change_set_id or "")).files) == 1
 
 
 @pytest.mark.asyncio

@@ -21,7 +21,7 @@
       "name": "initialize.protocol_incompatible",
       "params": {
         "client_name": "awesome",
-        "client_version": "1.3.1",
+        "client_version": "1.4.0",
         "protocol_version": 4
       }
     },
@@ -34,6 +34,29 @@
       "name": "application.get_state.extra",
       "params": {
         "extra": true
+      }
+    },
+    {
+      "expected": {
+        "code": -32602,
+        "kind": "jsonrpc_error"
+      },
+      "method": "workspace.trust",
+      "name": "workspace.trust.revoke.unconfirmed",
+      "params": {
+        "action": "revoke"
+      }
+    },
+    {
+      "expected": {
+        "code": -32602,
+        "kind": "jsonrpc_error"
+      },
+      "method": "workspace.trust",
+      "name": "workspace.trust.status.unexpected_key",
+      "params": {
+        "action": "status",
+        "workspace_key": null
       }
     },
     {

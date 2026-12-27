@@ -18,7 +18,7 @@ from awesome_agent.application.command_results import (
     interaction,
     result,
 )
-from awesome_agent.application.commands import CommandIntent
+from awesome_agent.application.commands import CommandIntent, CommandName
 from awesome_agent.application.contracts import (
     ApplicationState,
     OperationAccepted,
@@ -34,6 +34,7 @@ from awesome_agent.conversation import (
     RetryPreparation,
     Thread,
     ThreadNotFound,
+    ThreadSearchLimitExceeded,
     TurnNotFound,
 )
 
@@ -98,6 +99,65 @@ class ConversationCommandService:
         except ValueError as exc:
             return error("invalid_arguments", str(exc))
         return result(ThreadRenamedPayload(thread=renamed))
+
+    async def search(self, intent: CommandIntent) -> CommandOutcome:
+        if len(intent.arguments) not in {1, 2}:
+            return error("invalid_arguments", 'Usage: /search "<query>" [thread_id]')
+        query = intent.arguments[0].strip()
+        if not 1 <= len(query) <= 200:
+            return error(
+                "invalid_arguments",
+                "Search query must be 1 to 200 characters; quote multi-word queries.",
+            )
+        try:
+            if len(intent.arguments) == 1:
+                return await self._search_options(query)
+            thread_id = intent.arguments[1]
+            if not 1 <= len(thread_id) <= 128:
+                return error(
+                    "invalid_arguments", "Thread ID must be 1 to 128 characters."
+                )
+            matches = await self._conversation.thread_matches_search(
+                self._workspace_key, query=query, thread_id=thread_id
+            )
+        except ThreadSearchLimitExceeded:
+            return error(
+                "result_too_large",
+                "Thread search exceeded its scan limit; refine the query.",
+            )
+        if not matches:
+            return error("thread_not_found", "Selected Thread no longer matches.")
+        # The dispatcher already holds the selection lease. Reuse the atomic
+        # transition without dispatching a second foreground command.
+        return await self.resume(
+            CommandIntent(name=CommandName.RESUME, arguments=(thread_id,))
+        )
+
+    async def _search_options(self, query: str) -> CommandOutcome:
+        page = await self._conversation.search_thread_page(
+            self._workspace_key, query=query, cursor=None, limit=50
+        )
+        if not page.threads:
+            return error("thread_not_found", "No matching Threads were found.")
+        return interaction(
+            CommandSelection(
+                prompt=(
+                    "Showing the 50 most recent matches; refine the query "
+                    "for older results."
+                    if page.has_more
+                    else "Select a matching Thread to resume."
+                ),
+                options=tuple(
+                    CommandOption(
+                        value=thread.id,
+                        label=thread.title,
+                        description=thread.id,
+                        selected=thread.id == self._current_thread_id,
+                    )
+                    for thread in page.threads
+                ),
+            ),
+        )
 
     async def resume(self, intent: CommandIntent) -> CommandOutcome:
         if self._has_active_operation():

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { App } from "../../src/app/App.js";
 import { InteractionPrompt } from "../../src/components/InteractionPrompt.js";
+import { approvalPages } from "../../src/interaction/approval-review.js";
 import { RpcProtocolError } from "../../src/protocol/client.js";
 import type { SurfaceState } from "../../src/state/model.js";
 import { createSurfaceStore } from "../../src/state/store.js";
@@ -41,6 +42,76 @@ describe("InteractionPrompt", () => {
     expect(frame).toContain("Do you want to run pytest?");
     expect(frame).toContain("No");
     expect(frame).not.toContain("allow_once");
+  });
+
+  it("displays filtered memory fields exactly once, with controls visible", () => {
+    const target = JSON.stringify({
+      entry: "memory_example",
+      before: "old",
+      after: "new\u202eend",
+    });
+    const pages = approvalPages(
+      { ...interaction, capability: "memory.write", prompt: "Review", target },
+      24,
+    );
+    expect(pages.join("").replaceAll("\n", "")).toBe(
+      `Review${target.replace("\u202e", "\\u202e")}`,
+    );
+  });
+  it("includes journal evidence on recovery pages", () => {
+    const pages = approvalPages(
+      {
+        ...interaction,
+        interaction_kind: "recovery_decision",
+        prompt: "Abort does not undo.",
+        target: `Turn evidence: ${"x".repeat(270)} /diff change_one`,
+      },
+      36,
+    );
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.join("").replaceAll("\n", "")).toContain("/diff change_one");
+  });
+
+  it("pages escaped command text without changing the decision", async () => {
+    const request = {
+      ...interaction,
+      prompt: 'Run in "sub dir" (12.5s)?',
+      target: `echo \n\u001b[31m\u202e${"x".repeat(7984)}TAIL`,
+      choices: [...interaction.choices].reverse(),
+    };
+    const respond = vi.fn(async () => undefined);
+    const view = render(
+      <App
+        store={createSurfaceStore({
+          connection: "ready",
+          thread_generation: 0,
+          event_sequence: 1,
+          warnings: [],
+          pending_interaction: request,
+        })}
+        interactionResponder={{ respond }}
+        reportFatal={() => undefined}
+        width={36}
+      />,
+    );
+    await eventually(() => expect(view.lastFrame()).toContain("sub dir"));
+    expect(view.lastFrame()).toContain("\\n\\u001b");
+    expect(view.lastFrame()).toContain("\\u202e");
+    const content = () => view.lastFrame()?.replace(/[│\s]/gu, "");
+    expect(content()).not.toContain("TAIL");
+    expect(approvalPages(request, 36).join("").replaceAll("\n", "")).toBe(
+      `${request.prompt}${JSON.stringify(request.target).replace("\u202e", "\\u202e")}`,
+    );
+    view.stdin.write("\u001b[F");
+    await eventually(() => expect(content()).toContain('TAIL"'));
+    view.stdin.write("\u001b[D");
+    await eventually(() => expect(content()).not.toContain('TAIL"'));
+    view.stdin.write("\u001b[C");
+    await eventually(() => expect(content()).toContain('TAIL"'));
+    expect(respond).not.toHaveBeenCalled();
+    view.stdin.write("\r");
+    await eventually(() => expect(respond).toHaveBeenCalledWith("deny"));
+    expect(respond).toHaveBeenCalledOnce();
   });
 
   it("routes arrows and Enter through App to one interaction response", async () => {

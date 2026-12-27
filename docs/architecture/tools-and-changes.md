@@ -116,7 +116,15 @@ ignore cancellation are detached only after their grace deadline and their
 result is consumed to avoid leaking task exceptions.
 
 Tool content is bounded before it enters Agent state or the transcript. Audit
-summaries retain argument names, not raw argument values.
+summaries keep names declared by the local input model. For dynamic or unknown
+keys they retain only a field count. Values and the local approval preview
+stay out of this summary.
+
+After an Ask decision, a registration may resolve an ephemeral approval target
+asynchronously. Memory reads the current entry without holding a lock across
+the interaction. Its handler rechecks enablement, authority, applicable content
+policy and the expected hash before mutation. The three workspace modes never
+grant `memory.write`. Reads use `memory.read` without a prompt.
 
 ## Replay safety
 
@@ -125,7 +133,7 @@ Only a built-in whose managed local semantics prove that a repeated call is
 safe may be marked replayable. Reads meet that requirement. File mutation tools
 do not: after a crash, repeating an edit, overwrite, or deletion could consume
 new filesystem state even though the Change Journal recorded the first effect.
-They are therefore non-replayable, as are MCP calls, Web requests, shell
+They are therefore non-replayable, as are Memory mutations, MCP calls, Web requests, shell
 commands, and other external or unclassified effects. A crash after dispatch
 defaults to Abort instead of repeating the operation. Recovery looks up the
 same name in the current Runtime Registry and consumes that registration's
@@ -309,7 +317,10 @@ discarded.
 
 ## Undo and redo transaction
 
-Undo/redo merges repeated path changes, binds all targets in one pinned
+Before merging repeated paths, undo and redo verify each recorded transition
+for matching existence, node type, content digest and mode. This check also
+covers net-zero paths. A gap blocks the entire set before writing any intent.
+For continuous history, Core merges changes, binds all targets in one pinned
 workspace tree, and checks every current snapshot before modifying anything.
 
 ```text

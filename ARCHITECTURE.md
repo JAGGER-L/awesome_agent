@@ -159,6 +159,12 @@ Application resolves canonical workspace
                                    No  -> exit without persisting denial
 ```
 
+Trust persists by canonical directory across sessions. `awesome trust status`
+and `awesome trust revoke <workspace_key>` use `workspace.trust` before
+initialization, then close Core. Revocation requires the matching key, shared
+state lease and both exclusive workspace leases. Regular activation rechecks
+trust after acquiring these leases. Revocation leaves other state intact.
+
 Project-controlled configuration, instructions, Skills, and MCP declarations
 are not loaded before trust is accepted.
 
@@ -382,7 +388,7 @@ as authority.
 - **Responsibility:** workspace initialization, configuration resolution,
   Thread/Turn lifecycle, commands, foreground operation serialization,
   interactions, cancellation, event projection, recovery, composition, and
-  pre-initialize local User Skill package use cases.
+  pre-initialize trust and local User Skill package management.
 - **Does not own:** model reasoning, graph routing, tool implementation, or UI
   rendering.
 - **Primary files:** `application/facade.py`, `application/composition.py`,
@@ -400,7 +406,7 @@ v5 handshake error. It neither keeps a parallel phase machine nor parses
 response payloads to infer readiness. Protocol v5 request, result, and error
 shapes are unchanged by this internal ownership move.
 
-The private `skill.list`, `skill.install`, and `skill.remove` operations are
+The private `workspace.trust`, `skill.list`, `skill.install` and `skill.remove` operations are
 admitted only while that phase is exactly `UNINITIALIZED`. One Application-owned
 pre-initialize transition makes them mutually exclusive with each other and
 with `initialize`; completion leaves the phase unchanged and does not construct
@@ -829,7 +835,7 @@ the protocol imports the Application facade rather than individual subsystems.
 
 | State | Owner | Location | Lifetime |
 | --- | --- | --- | --- |
-| Workspace trust | Application Storage | `state/application.db` | until user data removal |
+| Workspace trust | Application Storage | `state/application.db` | until revocation or state removal |
 | Threads, immediate-parent lineage, Turns, transcript, summaries | Conversation + Storage | `state/application.db` | durable local history |
 | Tool activity summaries | Storage | `state/application.db` | bounded local history |
 | Agent graph channels | LangGraph | `state/checkpoints.db` | unfinished Turn only |

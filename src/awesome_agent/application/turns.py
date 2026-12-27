@@ -8,12 +8,14 @@ from enum import StrEnum
 from math import isfinite
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict
 
 from awesome_agent.agent import (
     AgentRuntimeContext,
     AgentState,
+    deliverable_answer,
     new_agent_state,
+    recover_answer_sources,
 )
 from awesome_agent.application.context import (
     frozen_context_manifests_share_lineage,
@@ -47,11 +49,16 @@ from awesome_agent.core.cancellation import (
     finish_cancellation_safe,
 )
 from awesome_agent.core.citations import Citation, CitationAllocator
-from awesome_agent.core.events import EventEmitter
+from awesome_agent.core.events import EventEmitter, WarningPayload
 from awesome_agent.core.tools import ToolErrorCode, ToolResult, ToolStatus
 from awesome_agent.core.tools.registry import ToolReplaySafety
-from awesome_agent.modeling import ModelUsage
-from awesome_agent.storage.checkpoints import CheckpointCorrupt, TurnCheckpointStore
+from awesome_agent.modeling import ModelUsage, ToolCall
+from awesome_agent.storage.checkpoints import (
+    CheckpointCleanupPending,
+    CheckpointCorrupt,
+    CheckpointUnreadable,
+    TurnCheckpointStore,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +121,7 @@ class RecoveryStatus(StrEnum):
     RESUMABLE = "resumable"
     FAILED = "failed"
     CLEANED = "cleaned"
+    CLEANUP_PENDING = "cleanup_pending"
     INTERACTION_REQUIRED = "interaction_required"
 
 
@@ -123,14 +131,11 @@ class RecoveryResult(BaseModel):
     thread_id: str
     turn_id: str
     status: RecoveryStatus
+    uncertain_tool: str | None = None
     error_code: str | None = None
 
 
 async def disabled_turn_extension_preparer() -> None:
-    return None
-
-
-async def disabled_change_reconciler() -> None:
     return None
 
 
@@ -166,7 +171,6 @@ class TurnCoordinator:
         emitter: EventEmitter,
         checkpoints: TurnCheckpointStore,
         seal_changes: Callable[[str], Awaitable[None]],
-        reconcile_changes: Callable[[], Awaitable[None]] = (disabled_change_reconciler),
         turn_input_preparer: Callable[[Turn, str], None] = lambda turn, content: None,
         turn_extension_preparer: TurnExtensionPreparer = (
             disabled_turn_extension_preparer
@@ -185,7 +189,6 @@ class TurnCoordinator:
         self._emitter = emitter
         self._checkpoints = checkpoints
         self._seal_changes = seal_changes
-        self._reconcile_changes = reconcile_changes
         self._turn_input_preparer = turn_input_preparer
         self._turn_extension_preparer = turn_extension_preparer
         self._context_snapshot_validator = context_snapshot_validator
@@ -596,171 +599,132 @@ class TurnCoordinator:
             usage=facts.usage,
             context_manifest=facts.context_manifest,
         )
-        await self._cleanup_turn(turn.id)
+        await self._cleanup_committed_turn(turn.id)
+
+    async def _warn_checkpoint_cleanup(self, turn_id: str) -> None:
+        logger.warning("A terminal checkpoint was retained for later cleanup.")
+        try:
+            await self._emitter.emit(
+                WarningPayload(
+                    code="checkpoint_cleanup_pending",
+                    message=(
+                        f"Checkpoint retained for terminal Turn {turn_id}. "
+                        "Cleanup will be retried on restart. No replay is needed."
+                    ),
+                )
+            )
+        except Exception:
+            logger.warning("Could not deliver the checkpoint cleanup warning.")
+
+    async def _clean_terminal_checkpoint(self, turn_id: str) -> RecoveryStatus | None:
+        try:
+            if not await self._checkpoints.exists(turn_id):
+                return None
+            await self._checkpoints.delete(turn_id)
+        except (CheckpointUnreadable, CheckpointCleanupPending):
+            await self._warn_checkpoint_cleanup(turn_id)
+            return RecoveryStatus.CLEANUP_PENDING
+        return RecoveryStatus.CLEANED
 
     async def reconcile_startup(self) -> tuple[RecoveryResult, ...]:
-        await self._reconcile_changes()
+        # Runtime construction has already reconciled the Change Journal under
+        # the workspace leases. The saver inventory can only narrow terminal work.
+        ids = await self._checkpoints.checkpoint_turn_ids()
+        candidates = await self._conversation.recovery_candidates(
+            self._workspace_key, checkpoint_ids=ids
+        )
         results: list[RecoveryResult] = []
-        for thread in await self._conversation.list_threads(self._workspace_key):
-            view = await self._conversation.read_thread(thread.id)
-            for turn in view.turns:
-                checkpoint_exists = await self._checkpoints.exists(turn.id)
-                if turn.status is not TurnStatus.IN_PROGRESS:
-                    if checkpoint_exists:
-                        await self._checkpoints.delete(turn.id)
-                        results.append(
-                            RecoveryResult(
-                                thread_id=thread.id,
-                                turn_id=turn.id,
-                                status=RecoveryStatus.CLEANED,
-                            )
-                        )
-                    continue
-                if not checkpoint_exists:
-                    await self._fail_recovery(turn, "checkpoint_missing")
+        for candidate in candidates:
+            if candidate.status is not TurnStatus.IN_PROGRESS:
+                cleanup = await self._clean_terminal_checkpoint(candidate.turn_id)
+                if cleanup is not None:
                     results.append(
                         RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_missing",
+                            thread_id=candidate.thread_id,
+                            turn_id=candidate.turn_id,
+                            status=cleanup,
                         )
                     )
-                    continue
-                try:
-                    state = await self._checkpoints.latest_state(turn.id)
-                except CheckpointCorrupt:
-                    await self._fail_recovery(turn, "checkpoint_corrupt")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_corrupt",
-                        )
-                    )
-                    continue
-                if state is None:
-                    await self._fail_recovery(turn, "checkpoint_missing")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_missing",
-                        )
-                    )
-                    continue
-                if not _checkpoint_identity_is_valid(
-                    state,
-                    view=view,
-                    turn=turn,
-                    workspace_key=self._workspace_key,
-                ):
-                    await self._fail_recovery(turn, "checkpoint_corrupt")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="checkpoint_corrupt",
-                        )
-                    )
-                    continue
-                try:
-                    reconciled_turn = await _reconcile_frozen_context_snapshot(
-                        state,
-                        view,
-                        turn,
-                        self._context_snapshot_validator,
-                        self._conversation,
-                    )
-                except ConversationConflict:
-                    await self._fail_recovery(turn, "context_snapshot_conflict")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="context_snapshot_conflict",
-                        )
-                    )
-                    continue
-                if reconciled_turn is None:
-                    await self._fail_recovery(turn, "context_snapshot_missing")
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code="context_snapshot_missing",
-                        )
-                    )
-                    continue
-                turn = reconciled_turn
-                if state["final_answer"] is not None:
-                    facts = observed_turn_facts(state)
-                    await self._conversation.complete_turn(
-                        turn.id,
-                        state["final_answer"],
-                        facts.usage,
-                        state["termination_reason"] or "completed",
-                        facts.context_manifest,
-                        facts.citations,
-                    )
-                    await self._cleanup_committed_turn(turn.id)
-                    await self._emit_recovery_events(turn)
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FINALIZED,
-                        )
-                    )
-                    continue
-                resumable_budget_interruption = _resumable_budget_interruption(
-                    state,
-                    turn,
+                continue
+            view = await self._conversation.read_thread(candidate.thread_id)
+            self._require_thread_workspace(view.thread)
+            turn = next(
+                (item for item in view.turns if item.id == candidate.turn_id), None
+            )
+            if turn is None or turn.status is not TurnStatus.IN_PROGRESS:
+                raise ConversationConflict(
+                    "The recovery candidate changed during activation."
                 )
-                if (
-                    state["termination_reason"] is not None
-                    and not resumable_budget_interruption
-                ):
-                    reason = state["termination_reason"]
-                    await self._fail_recovery(
-                        turn,
-                        reason,
-                        facts=observed_turn_facts(state),
-                    )
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.FAILED,
-                            error_code=reason,
-                        )
-                    )
-                    continue
-                if not resumable_budget_interruption and _uncertain_tool_call(
-                    state,
-                    self._tool_replay_safety,
-                ):
-                    results.append(
-                        RecoveryResult(
-                            thread_id=thread.id,
-                            turn_id=turn.id,
-                            status=RecoveryStatus.INTERACTION_REQUIRED,
-                        )
-                    )
-                    continue
-                results.append(
-                    RecoveryResult(
-                        thread_id=thread.id,
-                        turn_id=turn.id,
-                        status=RecoveryStatus.RESUMABLE,
-                    )
-                )
+            results.append(await self._recover_active_turn(view, turn))
         return tuple(results)
+
+    async def _recover_active_turn(
+        self, view: ThreadView, turn: Turn
+    ) -> RecoveryResult:
+        try:
+            state = await self._checkpoints.latest_state(turn.id)
+        except CheckpointCorrupt:
+            return await self._fail_recovery(turn, "checkpoint_corrupt")
+        if state is None:
+            return await self._fail_recovery(turn, "checkpoint_missing")
+        if not _checkpoint_identity_is_valid(
+            state, view=view, turn=turn, workspace_key=self._workspace_key
+        ):
+            return await self._fail_recovery(turn, "checkpoint_corrupt")
+        try:
+            reconciled_turn = await _reconcile_frozen_context_snapshot(
+                state, view, turn, self._context_snapshot_validator, self._conversation
+            )
+        except ConversationConflict:
+            return await self._fail_recovery(turn, "context_snapshot_conflict")
+        if reconciled_turn is None:
+            return await self._fail_recovery(turn, "context_snapshot_missing")
+        turn = reconciled_turn
+        answer = deliverable_answer(state)
+        if answer is not None:
+            facts = observed_turn_facts(state)
+            try:
+                checked, citations = recover_answer_sources(state, answer)
+            except (ValueError, RuntimeError):
+                return await self._fail_recovery(
+                    turn, "checkpoint_corrupt", facts=facts
+                )
+            await self._conversation.complete_turn(
+                turn.id,
+                checked,
+                facts.usage,
+                state["termination_reason"] or "completed",
+                facts.context_manifest,
+                citations,
+            )
+            await self._cleanup_committed_turn(turn.id)
+            await self._emit_recovery_events(turn)
+            return RecoveryResult(
+                thread_id=turn.thread_id,
+                turn_id=turn.id,
+                status=RecoveryStatus.FINALIZED,
+            )
+        interrupted = _resumable_budget_interruption(state, turn)
+        if state["final_answer"] is not None or (
+            state["termination_reason"] is not None and not interrupted
+        ):
+            return await self._fail_recovery(
+                turn,
+                state["termination_reason"] or "model_provider_protocol",
+                facts=observed_turn_facts(state),
+            )
+        if not interrupted and _uncertain_tool_call(state, self._tool_replay_safety):
+            return RecoveryResult(
+                thread_id=turn.thread_id,
+                turn_id=turn.id,
+                status=RecoveryStatus.INTERACTION_REQUIRED,
+                uncertain_tool=ToolCall.model_validate(
+                    state["pending_tool_calls"][state["next_tool_index"]]
+                ).name,
+            )
+        return RecoveryResult(
+            thread_id=turn.thread_id, turn_id=turn.id, status=RecoveryStatus.RESUMABLE
+        )
 
     async def _start_turn(
         self,
@@ -870,8 +834,8 @@ class TurnCoordinator:
             raise
 
         try:
-            reason = result["termination_reason"] or "completed"
-            answer = result["final_answer"]
+            reason = result["termination_reason"] or "model_provider_protocol"
+            answer = deliverable_answer(result)
             facts = observed_turn_facts(result)
         except asyncio.CancelledError as cancellation:
             await self._finish_cancelled_turn(turn, projector)
@@ -921,7 +885,7 @@ class TurnCoordinator:
         reason: str,
         facts: ObservedTurnFacts,
     ) -> None:
-        expected_manifest = await self._expected_terminal_manifest(turn, facts)
+        expected = await self._expected_terminal_facts(turn, facts)
         await self._persist_terminal_write(
             lambda: self._conversation.complete_turn(
                 turn.id,
@@ -935,8 +899,7 @@ class TurnCoordinator:
                 turn,
                 answer,
                 reason,
-                facts,
-                expected_manifest,
+                expected,
             ),
             outcome="completed",
         )
@@ -957,7 +920,7 @@ class TurnCoordinator:
         error_code: str,
         facts: ObservedTurnFacts,
     ) -> None:
-        expected_manifest = await self._expected_terminal_manifest(turn, facts)
+        expected = await self._expected_terminal_facts(turn, facts)
         await self._persist_terminal_write(
             lambda: self._conversation.fail_turn(
                 turn.id,
@@ -968,8 +931,7 @@ class TurnCoordinator:
             committed=lambda: self._failed_turn_matches(
                 turn,
                 error_code,
-                facts,
-                expected_manifest,
+                expected,
             ),
             outcome="failed",
         )
@@ -990,7 +952,7 @@ class TurnCoordinator:
         turn: Turn,
         facts: ObservedTurnFacts,
     ) -> None:
-        expected_manifest = await self._expected_terminal_manifest(turn, facts)
+        expected = await self._expected_terminal_facts(turn, facts)
         await self._persist_terminal_write(
             lambda: self._conversation.cancel_turn(
                 turn.id,
@@ -999,8 +961,7 @@ class TurnCoordinator:
             ),
             committed=lambda: self._cancelled_turn_matches(
                 turn,
-                facts,
-                expected_manifest,
+                expected,
             ),
             outcome="cancelled",
         )
@@ -1028,10 +989,9 @@ class TurnCoordinator:
         turn: Turn,
         answer: str,
         reason: str,
-        facts: ObservedTurnFacts,
-        expected_manifest: tuple[dict[str, JsonValue], ...] | None,
+        expected: ObservedTurnFacts | None,
     ) -> bool:
-        if expected_manifest is None:
+        if expected is None:
             return False
         current = await self._current_turn(turn)
         if current is None:
@@ -1053,22 +1013,21 @@ class TurnCoordinator:
             and assistant.metadata
             == {
                 "citations": [
-                    citation.model_dump(mode="json") for citation in facts.citations
+                    citation.model_dump(mode="json") for citation in expected.citations
                 ]
             }
-            and observed.usage == facts.usage
+            and observed.usage == expected.usage
             and observed.termination_reason == reason
-            and observed.context_manifest == expected_manifest
+            and observed.context_manifest == expected.context_manifest
         )
 
     async def _failed_turn_matches(
         self,
         turn: Turn,
         error_code: str,
-        facts: ObservedTurnFacts,
-        expected_manifest: tuple[dict[str, JsonValue], ...] | None,
+        expected: ObservedTurnFacts | None,
     ) -> bool:
-        if expected_manifest is None:
+        if expected is None:
             return False
         current = await self._current_turn(turn)
         if current is None:
@@ -1077,17 +1036,16 @@ class TurnCoordinator:
         return (
             observed.status is TurnStatus.FAILED
             and observed.error_code == error_code
-            and observed.usage == facts.usage
-            and observed.context_manifest == expected_manifest
+            and observed.usage == expected.usage
+            and observed.context_manifest == expected.context_manifest
         )
 
     async def _cancelled_turn_matches(
         self,
         turn: Turn,
-        facts: ObservedTurnFacts,
-        expected_manifest: tuple[dict[str, JsonValue], ...] | None,
+        expected: ObservedTurnFacts | None,
     ) -> bool:
-        if expected_manifest is None:
+        if expected is None:
             return False
         current = await self._current_turn(turn)
         if current is None:
@@ -1096,20 +1054,25 @@ class TurnCoordinator:
         return (
             observed.status is TurnStatus.CANCELLED
             and observed.termination_reason == "cancelled"
-            and observed.usage == facts.usage
-            and observed.context_manifest == expected_manifest
+            and observed.usage == expected.usage
+            and observed.context_manifest == expected.context_manifest
         )
 
-    async def _expected_terminal_manifest(
+    async def _expected_terminal_facts(
         self,
         turn: Turn,
         facts: ObservedTurnFacts,
-    ) -> tuple[dict[str, JsonValue], ...] | None:
+    ) -> ObservedTurnFacts | None:
         current = await self._current_turn(turn)
         if current is None:
             return None
         _, observed = current
-        return facts.context_manifest or observed.context_manifest
+        return facts.model_copy(
+            update={
+                "usage": facts.usage.with_web_reservations(observed.usage.web_requests),
+                "context_manifest": facts.context_manifest or observed.context_manifest,
+            }
+        )
 
     async def _current_turn(self, turn: Turn) -> tuple[ThreadView, Turn] | None:
         try:
@@ -1134,6 +1097,8 @@ class TurnCoordinator:
     ) -> None:
         try:
             await self._cleanup_turn(turn_id, seal=seal)
+        except CheckpointCleanupPending:
+            await self._warn_checkpoint_cleanup(turn_id)
         except (Exception, asyncio.CancelledError):
             logger.warning(
                 "Turn cleanup failed after durable terminal state committed.",
@@ -1261,7 +1226,7 @@ class TurnCoordinator:
         error_code: str,
         *,
         facts: ObservedTurnFacts | None = None,
-    ) -> None:
+    ) -> RecoveryResult:
         observed = facts or ObservedTurnFacts()
         await self._conversation.fail_turn(
             turn.id,
@@ -1271,6 +1236,12 @@ class TurnCoordinator:
         )
         await self._cleanup_committed_turn(turn.id)
         await self._emit_recovery_events(turn, error_code=error_code)
+        return RecoveryResult(
+            thread_id=turn.thread_id,
+            turn_id=turn.id,
+            status=RecoveryStatus.FAILED,
+            error_code=error_code,
+        )
 
     async def _emit_recovery_events(
         self,
@@ -1419,6 +1390,7 @@ def _checkpoint_budget_state_is_valid(state: AgentState, turn: Turn) -> bool:
         and 0 <= state["model_calls"] <= turn.budgets.model_calls
         and 0 <= state["tool_calls"] <= turn.budgets.tool_calls
         and 0 <= state["web_requests"] <= turn.budgets.web_requests
+        and turn.usage.web_requests <= turn.budgets.web_requests
         and 0 <= state["provider_retries"] <= turn.budgets.provider_retries
         and 0 <= state["compressions"] <= turn.budgets.compressions
         and state["active_execution_seconds"] >= 0

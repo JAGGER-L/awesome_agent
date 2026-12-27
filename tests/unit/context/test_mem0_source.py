@@ -56,6 +56,31 @@ IDENTITY = Mem0Identity(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "query",
+    [
+        "token=private-marker",
+        "[REDACTED:api_key]",
+        "read .env",
+        "check /home/someone/file",
+        "output\n```\ncode\n```",
+        "x" * 2001,
+        "密码\uff1aprivate-marker",
+        "API_KEY = 'private-marker'",
+    ],
+)
+async def test_sensitive_queries_never_reach_the_recall_adapter(query: str) -> None:
+    adapter = FakeAdapter()
+    result = await mem0_context_source(
+        enabled=True, adapter=adapter, identity=IDENTITY, query=query
+    )
+    assert adapter.calls == []
+    assert result.source is None and result.diagnostic is not None
+    assert result.diagnostic.code == "mem0_query_filtered"
+    assert query not in result.model_dump_json()
+
+
+@pytest.mark.asyncio
 async def test_disabled_mem0_makes_no_remote_call() -> None:
     adapter = FakeAdapter()
 

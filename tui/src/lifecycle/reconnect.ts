@@ -3,7 +3,7 @@ import type { ConnectedSurface } from "../surface/controller.js";
 import { connectSurface } from "../surface/controller.js";
 import { beginStartup, type StartupResult } from "../surface/startup.js";
 import { hydrateThreadPage } from "../transcript/hydrate.js";
-import { mergeTranscriptBlocks } from "../transcript/merge.js";
+import { refreshTranscriptBlocks } from "../transcript/merge.js";
 import type { TranscriptBlock } from "../transcript/model.js";
 
 export interface ReconnectContext {
@@ -76,6 +76,15 @@ export class ReconnectController {
           "thread_ambiguous",
         );
       }
+      if (
+        result.thread.thread.view.thread.id !== context.threadId ||
+        result.application.current_thread_id !== context.threadId
+      ) {
+        throw new ReconnectError(
+          "Reconnect selected a different Thread.",
+          "thread_mismatch",
+        );
+      }
       const title = result.thread.thread.view.thread.title;
       const reconnected: TranscriptBlock = {
         key: `reconnected:${result.application.session_id}`,
@@ -87,10 +96,10 @@ export class ReconnectController {
         type: "thread.replaced",
         application: result.application,
         thread: result.thread.thread,
-        transcript: mergeTranscriptBlocks(
+        transcript: refreshTranscriptBlocks(
           this.dependencies.committedBlocks(),
-          [reconnected],
           durable,
+          [reconnected],
         ),
       });
       return surface;

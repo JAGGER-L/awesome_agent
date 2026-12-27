@@ -4,13 +4,19 @@ import asyncio
 import json
 import sys
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pydantic import SecretStr
 
 import awesome_agent.core.resource_lock as resource_lock
+from awesome_agent.agent import AgentState
+from awesome_agent.agent.context import AgentCompressionResult, PreparedAgentContext
+from awesome_agent.application import composition
 from awesome_agent.application.command_results import (
     CommandApplicationInteraction,
     CommandError,
@@ -23,8 +29,14 @@ from awesome_agent.application.command_results import (
     ThreadTransitionCommandPayload,
     ToolCatalogCommandPayload,
 )
-from awesome_agent.application.commands import CommandIntent, CommandName
+from awesome_agent.application.commands import (
+    COMMAND_OWNERS,
+    CommandIntent,
+    CommandName,
+    CommandOwner,
+)
 from awesome_agent.application.composition import compose_local_application
+from awesome_agent.application.context import ApplicationContextService
 from awesome_agent.application.contracts import (
     ApplicationResult,
     InitializeStatus,
@@ -76,8 +88,11 @@ from awesome_agent.modeling import (
     StopReason,
     TextDelta,
     ToolCall,
+    ToolResultMessage,
     TurnCompleted,
 )
+from awesome_agent.providers.deepseek import DeepSeekProvider
+from awesome_agent.providers.kimi import KimiProvider
 
 
 class FakeGateway:
@@ -310,6 +325,43 @@ async def _wait_for_idle(application: LocalApplication) -> None:
 
 
 @pytest.mark.asyncio
+async def test_every_core_command_reaches_the_runtime_dispatcher_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    application = await compose_local_application(
+        home=tmp_path / "home",
+        workspace=workspace,
+        event_sink=CollectingEventSink(),
+        environ={},
+    )
+    try:
+        initialized = _unwrap(await application.initialize())
+        assert initialized.interaction_id is not None
+        _unwrap(
+            await application.respond_interaction(initialized.interaction_id, "trust")
+        )
+        dispatcher = cast(Any, application)._backend._runtime.command_dispatcher
+        core = {
+            name
+            for name, owner in COMMAND_OWNERS.items()
+            if owner is CommandOwner.APPLICATION
+        }
+        assert set(dispatcher.registered_names) == core
+        routed = CommandError(code="fixture", message="Dispatched.")
+        dispatch = AsyncMock(return_value=routed)
+        monkeypatch.setattr(dispatcher, "dispatch", dispatch)
+        for name in core:
+            intent = CommandIntent(name=name)
+            assert _unwrap(await application.execute_command(intent)) == routed
+            dispatch.assert_awaited_once_with(intent)
+            dispatch.reset_mock()
+    finally:
+        await application.shutdown()
+
+
+@pytest.mark.asyncio
 async def test_thread_search_selection_revalidates_before_resume_and_export(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -372,6 +424,9 @@ async def test_thread_search_selection_revalidates_before_resume_and_export(
     backend = cast(Any, application)._backend
     runtime = backend._runtime
     assert runtime is not None
+    foreign = await runtime.conversation.create_thread(
+        "foreign_workspace", "Needle thread"
+    )
     original_search = runtime.conversation.search_thread_page
     template = direct_search.threads[0]
 
@@ -435,6 +490,52 @@ async def test_thread_search_selection_revalidates_before_resume_and_export(
 
     _unwrap(await application.cancel_operation(accepted.operation_id))
     await _wait_for_idle(application)
+    foreign_attempt = _unwrap(
+        await application.execute_command(
+            CommandIntent(name=CommandName.SEARCH, arguments=("needle", foreign.id))
+        )
+    )
+    assert isinstance(foreign_attempt, CommandError)
+    assert foreign_attempt.code == "thread_not_found"
+    assert _unwrap(await application.get_state()).current_thread_id == second_id
+    with monkeypatch.context() as scoped:
+        scoped.setattr(runtime.conversation, "thread_matches_search", exhausted_search)
+        capped_selection = _unwrap(
+            await application.execute_command(
+                CommandIntent(name=CommandName.SEARCH, arguments=("needle", first_id))
+            )
+        )
+        assert isinstance(capped_selection, CommandError)
+        assert capped_selection.code == "result_too_large"
+        assert _unwrap(await application.get_state()).current_thread_id == second_id
+    with monkeypatch.context() as scoped:
+        entered = asyncio.Event()
+
+        async def delayed_selection(*args: object, **kwargs: object) -> bool:
+            entered.set()
+            await asyncio.Event().wait()
+            return True
+
+        scoped.setattr(runtime.conversation, "thread_matches_search", delayed_selection)
+        selecting = asyncio.create_task(
+            application.execute_command(
+                CommandIntent(name=CommandName.SEARCH, arguments=("needle", first_id))
+            )
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            conflicting = _unwrap(
+                await application.execute_command(CommandIntent(name=CommandName.NEW))
+            )
+            assert (
+                isinstance(conflicting, CommandError)
+                and conflicting.code == "operation_busy"
+            )
+        finally:
+            selecting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await selecting
+        assert _unwrap(await application.get_state()).current_thread_id == second_id
     resumed = _unwrap(
         await application.execute_command(
             CommandIntent(
@@ -1213,16 +1314,135 @@ async def test_full_access_resolution_event_failure_is_fail_closed_and_not_repla
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("decision", "command_runs", "terminal_event"),
+    ("decision", "wait", "expected"),
     [
-        ("allow_once", True, EventType.TOOL_COMPLETED),
-        ("deny", False, EventType.TOOL_FAILED),
+        ("allow_once", 0, 9),
+        ("allow_once", 300, 9),
+        ("allow_once", 3600, 9),
+        ("deny", 300, 6),
+        ("cancel", 300, 6),
+    ],
+)
+async def test_active_clock_excludes_approval_and_counts_compression(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    decision: str,
+    wait: int,
+    expected: int,
+) -> None:
+    elapsed = 0.0
+    original_build = ApplicationContextService.build
+    original_prepared: list[PreparedAgentContext] = []
+
+    async def build(
+        service: ApplicationContextService, state: AgentState
+    ) -> PreparedAgentContext:
+        prepared = await original_build(service, state)
+        original_prepared.append(prepared)
+        return replace(prepared, compression_recommended=True)
+
+    async def compress(
+        service: ApplicationContextService,
+        state: AgentState,
+        *,
+        max_provider_retries: int,
+    ) -> AgentCompressionResult:
+        nonlocal elapsed
+        elapsed += 4
+        return AgentCompressionResult(
+            completed=True, attempted=True, prepared=original_prepared[-1]
+        )
+
+    class TimedGateway(ExecuteGateway):
+        async def stream(
+            self, selected: SelectedModel, request: ModelRequest
+        ) -> AsyncIterator[GatewayEvent]:
+            nonlocal elapsed
+            if not self.calls:
+                elapsed += 2
+            async for item in super().stream(selected, request):
+                yield item
+
+    class TimedSink(CollectingEventSink):
+        async def emit(self, event: EventEnvelope) -> None:
+            nonlocal elapsed
+            if event.event_type is EventType.TOOL_COMPLETED:
+                elapsed += 3
+            await super().emit(event)
+
+    monkeypatch.setattr(composition, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(ApplicationContextService, "build", build)
+    monkeypatch.setattr(ApplicationContextService, "compress", compress)
+    home, workspace = tmp_path / "home", tmp_path / "workspace"
+    workspace.mkdir()
+    gateway = TimedGateway(
+        "deepseek", "deepseek/deepseek-v4-flash", f'"{sys.executable}" -c "print(1)"'
+    )
+    app = await compose_local_application(
+        home=home,
+        workspace=workspace,
+        event_sink=TimedSink(),
+        environ={"DEEPSEEK_API_KEY": "fixture"},
+        gateway_factory=lambda provider, model: cast(ModelGateway, gateway),
+    )
+    try:
+        initialized = _unwrap(await app.initialize())
+        assert initialized.interaction_id
+        _unwrap(await app.respond_interaction(initialized.interaction_id, "trust"))
+        created = _unwrap(
+            await app.execute_command(CommandIntent(name=CommandName.NEW))
+        )
+        assert isinstance(created, CommandResult) and isinstance(
+            created.payload, ThreadTransitionCommandPayload
+        )
+        thread_id = created.payload.transition.thread.view.thread.id
+        accepted = _unwrap(await app.submit_turn(thread_id, "run", "client_timing"))
+        pending = await _wait_for_interaction(app)
+        elapsed += wait
+        if decision == "cancel":
+            _unwrap(await app.cancel_operation(accepted.operation_id))
+        else:
+            assert _unwrap(await app.respond_interaction(pending, decision)).accepted
+        view = await _wait_for_thread(
+            app, thread_id, entries=1 if decision == "cancel" else 2
+        )
+        [turn] = view.turns
+        assert turn.usage.active_execution_seconds == expected
+        assert turn.usage.compressions == 1
+        if decision != "cancel":
+            assert view.entries[-1].content == "done"
+            assert gateway.requests[-1].tools
+        else:
+            assert turn.status.value == "cancelled"
+    finally:
+        _unwrap(await app.shutdown())
+    elapsed += 10000
+    reopened = await compose_local_application(
+        home=home, workspace=workspace, event_sink=TimedSink(), environ={}
+    )
+    try:
+        _unwrap(await reopened.initialize())
+        restored = _unwrap(
+            await reopened.read_thread(ThreadReadQuery(thread_id=thread_id))
+        ).view
+        assert restored.turns[0].usage == turn.usage
+    finally:
+        _unwrap(await reopened.shutdown())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("decision", "exit_code", "terminal_event"),
+    [
+        ("allow_once", 0, EventType.TOOL_COMPLETED),
+        ("allow_once", 1, EventType.TOOL_COMPLETED),
+        ("deny", None, EventType.TOOL_FAILED),
     ],
 )
 async def test_composed_agent_execute_waits_for_application_decision(
     tmp_path: Path,
     decision: str,
-    command_runs: bool,
+    exit_code: int | None,
     terminal_event: EventType,
 ) -> None:
     home = tmp_path / "home"
@@ -1231,11 +1451,15 @@ async def test_composed_agent_execute_waits_for_application_decision(
     marker = workspace / "agent-executed.txt"
     command = (
         f'"{sys.executable}" -c "from pathlib import Path; '
-        "Path('agent-executed.txt').write_text('ran', encoding='utf-8')\""
+        "Path('agent-executed.txt').write_text('ran', encoding='utf-8'); "
+        f'raise SystemExit({exit_code or 0})"'
     )
+    gateways: list[ExecuteGateway] = []
 
     def gateway_factory(provider: ProviderId, model: str) -> ModelGateway:
-        return cast(ModelGateway, ExecuteGateway(provider, model, command))
+        gateway = ExecuteGateway(provider, model, command)
+        gateways.append(gateway)
+        return cast(ModelGateway, gateway)
 
     sink = CollectingEventSink()
     application = await compose_local_application(
@@ -1275,7 +1499,7 @@ async def test_composed_agent_execute_waits_for_application_decision(
     assert resolved.accepted
     view = await _wait_for_thread(application, thread_id, entries=2)
 
-    assert marker.exists() is command_runs
+    assert marker.exists() is (exit_code is not None)
     assert view.entries[-1].content == "done"
     assert any(
         event.event_type is EventType.INTERACTION_REQUIRED for event in sink.events
@@ -1287,6 +1511,46 @@ async def test_composed_agent_execute_waits_for_application_decision(
     assert event_types.count(EventType.TOOL_STARTED) == 1
     assert event_types.count(terminal_event) == 1
     await application.shutdown()
+    request = next(
+        request
+        for gateway in gateways
+        for request in gateway.requests
+        if isinstance(request.messages[-1], ToolResultMessage)
+    )
+    observation = request.messages[-1]
+    assert isinstance(observation, ToolResultMessage)
+    if exit_code is None:
+        assert observation.is_error
+        return
+    assert not observation.is_error
+    for adapter, model in (
+        (DeepSeekProvider, "deepseek/deepseek-v4-flash"),
+        (KimiProvider, "kimi/kimi-k2.6"),
+    ):
+        client = MagicMock()
+        stream = MagicMock()
+        stream.__aiter__.return_value = [
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        delta=SimpleNamespace(content="done"), finish_reason="stop"
+                    )
+                ]
+            )
+        ]
+        create = AsyncMock(return_value=stream)
+        client.chat.completions.create = create
+        provider = adapter(api_key="fake-key", model=model, client=client)
+        events = [event async for event in provider.stream(request)]
+        assert isinstance(events[-1], TurnCompleted)
+        create.assert_awaited_once()
+        assert create.await_args is not None
+        tool_message = create.await_args.kwargs["messages"][-1]
+        assert tool_message["role"] == "tool"
+        assert tool_message["content"] == observation.content
+        result = json.loads(tool_message["content"])
+        assert result["exit_code"] == exit_code
+        assert result["stdout"] == result["stderr"] == ""
 
 
 @pytest.mark.asyncio

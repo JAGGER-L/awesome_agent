@@ -10,9 +10,11 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from awesome_agent.context.tokens import estimate_text
+from awesome_agent.context.history import eligible_history
+from awesome_agent.context.tokens import MessageSize, estimate_messages, estimate_text
 from awesome_agent.conversation import (
     ThreadEntry,
+    ThreadEntryKind,
     ThreadSummary,
     ThreadView,
     TurnStatus,
@@ -25,11 +27,13 @@ from awesome_agent.modeling import (
     ProviderId,
     ProviderRetrying,
     SelectedModel,
+    StopReason,
     SystemMessage,
     TurnCompleted,
     TurnFailed,
     UserMessage,
 )
+from awesome_agent.modeling.messages import MAX_MESSAGE_CHARS
 
 _SUMMARY_INSTRUCTIONS = """Summarize completed coding work. Preserve goals, decisions,
 files changed, validation, failures, direct-command outcomes, and unresolved work.
@@ -55,6 +59,7 @@ class CompressionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     view: ThreadView
+    effective_input_limit: int = Field(gt=0)
     provider: ProviderId
     model: str = Field(min_length=1, max_length=200)
     max_provider_retries: int | None = Field(default=None, ge=0, le=6)
@@ -64,6 +69,7 @@ class CompressionResult(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     status: CompressionStatus
+    attempted: bool = True
     summary: ThreadSummary | None = None
     usage: ModelUsage = Field(default_factory=ModelUsage)
     error_code: str | None = None
@@ -110,7 +116,8 @@ def plan_compression(view: ThreadView) -> CompressionPlan:
     covered_end = covered_entries[-1].sequence
     previous_end = view.summary.covered_entry_sequence if view.summary else 0
     newly_uncovered = tuple(
-        entry for entry in view.entries if previous_end < entry.sequence <= covered_end
+        entry
+        for entry, _ in eligible_history(view, after=previous_end, through=covered_end)
     )
     return CompressionPlan(
         previous_summary=view.summary.content if view.summary else None,
@@ -120,6 +127,55 @@ def plan_compression(view: ThreadView) -> CompressionPlan:
     )
 
 
+def _bounded_summary_request(
+    plan: CompressionPlan, limit: int
+) -> tuple[ModelRequest, int, int] | None:
+    system = SystemMessage(content=_SUMMARY_INSTRUCTIONS)
+    available = limit - estimate_messages((system,))
+    body: list[str] = []
+    size: MessageSize | None = None
+    chars = 0
+    end = count = 0
+    if plan.previous_summary:
+        previous = f"[Previous summary]\n{plan.previous_summary}"
+        body.append(previous)
+        chars = len(previous)
+        size = MessageSize.measure(UserMessage(content=previous))
+    # The accepted prefix always ends on a completed pair. Keep the previous
+    # summary whole. A single oversized pair cannot advance the cursor.
+    for index, entry in enumerate(plan.entries):
+        piece = f"[{entry.kind.value} sequence={entry.sequence}]\n{entry.content}"
+        if body:
+            piece = "\n\n" + piece
+        chars += len(piece)
+        if chars > MAX_MESSAGE_CHARS:
+            break
+        size = (
+            MessageSize.measure(UserMessage(content=piece))
+            if size is None
+            else size.append(piece)
+        )
+        if not size.can_still_fit(available):
+            break
+        body.append(piece)
+        if entry.kind is ThreadEntryKind.ASSISTANT_MESSAGE and size.tokens <= available:
+            end = index + 1
+            count = len(body)
+    if not end:
+        return None
+    request = ModelRequest(
+        messages=(system, UserMessage(content="".join(body[:count]))),
+        tools=(),
+        thinking_enabled=False,
+    )
+    if estimate_messages(request.messages) > limit:
+        return None
+    deferred = sum(
+        entry.kind is ThreadEntryKind.ASSISTANT_MESSAGE for entry in plan.entries[end:]
+    )
+    return request, plan.entries[end - 1].sequence, plan.candidate_turn_count - deferred
+
+
 class ThreadCompressor:
     def __init__(self, gateway: CompletionGateway) -> None:
         self._gateway = gateway
@@ -127,22 +183,15 @@ class ThreadCompressor:
     async def compact(self, request: CompressionRequest) -> CompressionResult:
         plan = plan_compression(request.view)
         if not plan.entries:
-            return CompressionResult(status=CompressionStatus.NOOP)
-        body: list[str] = []
-        if plan.previous_summary:
-            body.append(f"[Previous summary]\n{plan.previous_summary}")
-        body.extend(
-            f"[{entry.kind.value} sequence={entry.sequence}]\n{entry.content}"
-            for entry in plan.entries
-        )
-        model_request = ModelRequest(
-            messages=(
-                SystemMessage(content=_SUMMARY_INSTRUCTIONS),
-                UserMessage(content="\n\n".join(body)),
-            ),
-            tools=(),
-            thinking_enabled=False,
-        )
+            return CompressionResult(status=CompressionStatus.NOOP, attempted=False)
+        bounded = _bounded_summary_request(plan, request.effective_input_limit)
+        if bounded is None:
+            return CompressionResult(
+                status=CompressionStatus.FAILED,
+                attempted=False,
+                error_code="compression_input_too_large",
+            )
+        model_request, covered_end, covered_count = bounded
         selected = SelectedModel(provider=request.provider, model=request.model)
         try:
             if request.max_provider_retries is None:
@@ -169,7 +218,12 @@ class ThreadCompressor:
                 error_code="compression_failed",
             )
         content = turn.assistant.content.strip()
-        if not content:
+        if (
+            not content
+            or len(content) > 200_000
+            or turn.stop_reason is not StopReason.COMPLETED
+            or turn.assistant.tool_calls
+        ):
             return CompressionResult(
                 status=CompressionStatus.FAILED,
                 usage=turn.usage,
@@ -179,8 +233,8 @@ class ThreadCompressor:
             thread_id=request.view.thread.id,
             content=content,
             content_hash=hashlib.sha256(content.encode("utf-8")).hexdigest(),
-            covered_entry_sequence=plan.covered_entry_sequence,
-            covered_turn_count=plan.candidate_turn_count,
+            covered_entry_sequence=covered_end,
+            covered_turn_count=covered_count,
             estimated_tokens=estimate_text(content),
             provider=request.provider,
             model=request.model,

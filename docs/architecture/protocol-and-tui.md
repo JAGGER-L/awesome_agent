@@ -60,6 +60,7 @@ The current request methods are:
 | Method | Purpose |
 | --- | --- |
 | `initialize` | negotiate identity and perform startup/bootstrap |
+| `workspace.trust` | inspect or revoke persisted trust for the current directory before initialization |
 | `skill.list` | list valid installed User Skill packages before initialization |
 | `skill.install` | validate and install or replace one local User Skill package before initialization |
 | `skill.remove` | remove one installed User Skill package before initialization |
@@ -153,14 +154,20 @@ Before dispatch, the Host maps the method to the closed
 only translates a rejection to the wire; it does not maintain another phase
 enum or inspect serialized request/result payloads to advance readiness.
 
-The three private `skill.*` methods are the only ordinary-looking methods
-available at plain `UNINITIALIZED`. They share one Application-owned
+`workspace.trust` and the three private `skill.*` methods run only at
+`UNINITIALIZED`. They share one Application-owned
 pre-initialize guard, are mutually exclusive with one another and with
 `initialize`, and never initialize Application themselves. After one completes,
 a private client may initialize the same Core and discovery observes the changed
 User package tree. The official `awesome skills` CLI instead performs one
 request and closes Core. Neither path hot-updates an already initialized
 Session's immutable catalog.
+
+The trust CLI checks the current path without loading project inputs or
+running migrations. Revocation requires the current key and holds shared
+state plus exclusive path and entity leases through the write. Startup
+checks saved trust again under those leases before activating project inputs.
+The CLI closes its private process after the request.
 
 Before `READY`, all other ordinary requests receive a stable
 server-not-initialized or server-not-ready error. Once initialization starts,
@@ -181,6 +188,11 @@ line and checks its compact UTF-8 byte count before writing. Core reads one
 sequential byte stream, while accepted ordinary requests run in independent
 tasks. This prevents a slow provider or command from blocking urgent control
 parsing.
+
+The TUI decodes a complete line directly from the incoming chunk. For a split
+line it copies partial bytes into its own buffer, doubles capacity as needed up
+to 1 MiB, and releases the buffer on completion or overflow. UTF-8 validation
+runs on complete lines, including the final unterminated line at EOF.
 
 | Resource | Bound |
 | --- | ---: |
@@ -368,6 +380,13 @@ grapheme-aware logical cursor
   -> ancestor useCursor physical terminal position
 ```
 
+Composer, Markdown tables and aligned results use the same grapheme cell
+widths. Displayed tabs expand to four spaces without editing the draft.
+Tables use natural column sizes. Narrow tables switch to wrapped label/value
+lines without dropping the ends of paths. The cursor moves to column zero
+when the next grapheme starts a new visual row. Terminal fonts and ambiguous
+width settings can still affect physical rendering.
+
 `TerminalSurfaceLayout` owns `useCursor`. On every commit with an active
 Composer, the descendant insertion effect recomputes the current Ink Yoga
 layout after host mutations and publishes that position before the ancestor
@@ -429,6 +448,15 @@ can never appear on the source Thread.
 After reconnect or resume, `thread.read` is the durable source. Live projections
 are merged by stable identity instead of appended blindly, preventing duplicate
 messages when an event and hydrated transcript describe the same fact.
+
+A Turn owns its tools and changes even when an Operation ID is present.
+Only Direct commands use an Operation without a Turn. A completed Turn's
+assistant entry anchors its evidence across page boundaries. When no answer
+exists, use the user entry, including for failed and cancelled Turns. A
+historical answer with a conflicting termination reason remains visible with
+a warning. Reconnect replaces matching activity with durable evidence.
+Undo and redo update the lifecycle of the matching change set. Direct shell
+events are paired by Operation, Thread, and call ID before the terminal read.
 
 Nonfatal request failures remain visible in the current transcript and leave
 Composer usable. A malformed Core event, broken transport, or Core exit is

@@ -28,6 +28,7 @@ from awesome_agent.core.changes.filesystem import (
     WorkspaceTreeTransaction,
 )
 from awesome_agent.core.changes.ports import PendingMutation
+from awesome_agent.core.filesystem import MutationTargetChanged
 from awesome_agent.core.workspace import resolve_workspace
 from awesome_agent.storage.application_sqlite import ApplicationSQLite
 from awesome_agent.storage.changes import FileChangeBlobStore, SQLiteChangeSetStore
@@ -500,6 +501,132 @@ async def test_reconcile_finalizes_a_committed_node_type_transition(
 
     assert target.is_dir()
     assert await store.list_pending() == []
+
+
+@pytest.mark.parametrize("undo", [True, False])
+@pytest.mark.parametrize(
+    "gap", ["content", "mode", "unknown_mode", "type", "absent", "net_zero"]
+)
+async def test_discontinuous_history_blocks_entire_set_before_any_restore(
+    operations_fixture: OperationsFixture, undo: bool, gap: str
+) -> None:
+    _, identifier, workspace, store, blobs = await create_two_file_change(
+        operations_fixture
+    )
+    original = await store.get(identifier)
+    assert original is not None
+    first, second = original.files
+    after = blobs.put(b"last edit\n")
+    following = first.model_copy(
+        update={
+            "before_hash": first.after_hash,
+            "before_blob": first.after_blob,
+            "after_hash": after,
+            "after_blob": after,
+            "mutation_id": "later",
+        }
+    )
+    if gap in {"content", "net_zero"}:
+        manual = blobs.put(b"manual edit\n")
+        following = following.model_copy(
+            update={"before_hash": manual, "before_blob": manual}
+        )
+    if gap == "mode":
+        following = following.model_copy(update={"before_mode": 0o700})
+    if gap == "unknown_mode":
+        following = following.model_copy(update={"before_mode": None})
+    if gap == "type":
+        following = following.model_copy(
+            update={"before_node_type": FileNodeType.SYMLINK}
+        )
+    if gap == "absent":
+        following = following.model_copy(
+            update={
+                "kind": FileChangeKind.CREATED,
+                "before_hash": None,
+                "before_blob": None,
+                "before_mode": None,
+                "before_node_type": None,
+            }
+        )
+    if gap == "net_zero":
+        first = first.model_copy(
+            update={
+                "kind": FileChangeKind.CREATED,
+                "before_hash": None,
+                "before_blob": None,
+                "before_mode": None,
+                "before_node_type": None,
+            }
+        )
+        following = following.model_copy(
+            update={
+                "kind": FileChangeKind.DELETED,
+                "after_hash": None,
+                "after_blob": None,
+                "after_mode": None,
+                "after_node_type": None,
+            }
+        )
+    stored = original.model_copy(
+        update={
+            "files": [first, second, following],
+            "lifecycle": ChangeLifecycle.APPLIED if undo else ChangeLifecycle.UNDONE,
+        }
+    )
+    await store.save(stored)
+    target = workspace / "first.txt"
+    other = workspace / "second.txt"
+    if gap == "net_zero":
+        target.unlink()
+    else:
+        target.write_bytes(b"last edit\n" if undo else b"before first\n")
+    if not undo:
+        other.write_bytes(b"before second\n")
+    expected = {p.name: p.read_bytes() for p in workspace.iterdir()}
+
+    for _ in range(2):
+        operations = ChangeOperations(store, blobs, resolve_workspace(workspace))
+        with pytest.raises(ChangeConflict):
+            await (operations.undo(identifier) if undo else operations.redo(identifier))
+        assert await store.list_pending() == []
+        assert await store.get(identifier) == stored
+        assert {p.name: p.read_bytes() for p in workspace.iterdir()} == expected
+        if gap in {"content", "net_zero"}:
+            diff = await operations.diff(identifier)
+            assert "discontinuous" in diff.lower()
+            assert "+after first" in diff
+            assert "-manual edit" in diff
+
+
+async def test_next_mutation_refuses_manual_edit_before_writing_intent(
+    operations_fixture: OperationsFixture,
+) -> None:
+    journal, _, store, _, workspace = operations_fixture
+    change_set = await journal.begin(
+        session_id="session_1", turn_id="turn_1", workspace=resolve_workspace(workspace)
+    )
+    path = workspace / "file.txt"
+    path.write_bytes(b"A")
+    mode = stat.S_IMODE(path.stat().st_mode)
+
+    async def update(content: bytes) -> None:
+        await journal.apply_file_mutation(
+            change_set_id=change_set.id,
+            kind=FileChangeKind.UPDATED,
+            intended_after=NodeSnapshot(FileNodeType.FILE, content, mode),
+            target=bound_path_mutation(
+                workspace, path, partial(write_bytes, path, content)
+            ),
+        )
+
+    await update(b"B")
+    path.write_bytes(b"C")
+    with pytest.raises(MutationTargetChanged):
+        await update(b"D")
+    assert path.read_bytes() == b"C"
+    assert await store.list_pending() == []
+    assert len((await journal.seal(change_set.id)).files) == 1
 
 
 async def test_undo_conflict_changes_nothing_and_preserves_lifecycle(

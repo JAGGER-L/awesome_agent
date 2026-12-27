@@ -41,6 +41,63 @@ async def test_sqlite_checkpoint_survives_saver_reopen(tmp_path: Path) -> None:
     assert stored.checkpoint["id"] == checkpoint["id"]
 
 
+async def test_inventory_counts_rows_without_decoding_the_live_savers_payloads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with sqlite_checkpoint_saver(tmp_path / "checkpoints.db") as saver:
+        store = LangGraphCheckpointStore(saver)
+        assert await store.checkpoint_turn_ids() == frozenset()
+        config: RunnableConfig = {
+            "configurable": {"thread_id": "turn_elsewhere", "checkpoint_ns": ""}
+        }
+        for _ in range(8):
+            await saver.aput(config, empty_checkpoint(), {}, {})
+
+        def unexpected_decode(*args: object, **kwargs: object) -> None:
+            pytest.fail("inventory must not load graph data")
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(type(saver.serde), "loads_typed", unexpected_decode)
+            assert await store.checkpoint_turn_ids() == frozenset({"turn_elsewhere"})
+
+        assert await store.exists("turn_elsewhere")
+        await saver.aput(config, empty_checkpoint(), {}, {})
+        # Distinct snapshots for one Turn can span several pages.
+        assert await store.checkpoint_turn_ids() == frozenset({"turn_elsewhere"})
+        await store.delete("turn_elsewhere")
+        assert await store.checkpoint_turn_ids() == frozenset()
+
+
+async def test_inventory_never_skips_a_shared_checkpoint_id_at_a_page_break(
+    tmp_path: Path,
+) -> None:
+    async with sqlite_checkpoint_saver(tmp_path / "checkpoints.db") as saver:
+        store = LangGraphCheckpointStore(saver)
+        # Two of the equal keys below straddle the strict 'before' cursor.
+        checkpoints = [empty_checkpoint() for _ in range(10)]
+        checkpoints.sort(key=lambda row: row["id"], reverse=True)
+        for i in range(13):
+            source = i if i < 8 else (8 if i < 12 else 9)
+            await saver.aput(
+                {"configurable": {"thread_id": f"turn_{i}", "checkpoint_ns": ""}},
+                checkpoints[source],
+                {},
+                {},
+            )
+        assert await store.checkpoint_turn_ids() == frozenset(
+            f"turn_{i}" for i in range(13)
+        )
+        # An entire page of identical keys cannot be advanced safely.
+        for i in range(13, 18):
+            await saver.aput(
+                {"configurable": {"thread_id": f"turn_{i}", "checkpoint_ns": ""}},
+                checkpoints[8],
+                {},
+                {},
+            )
+        assert await store.checkpoint_turn_ids() is None
+
+
 async def test_checkpoint_store_reads_valid_state_rejects_corrupt_and_deletes(
     tmp_path: Path,
 ) -> None:

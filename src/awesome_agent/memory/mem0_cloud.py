@@ -19,6 +19,7 @@ from awesome_agent.memory.models import (
     MemoryCandidate,
     MemoryScope,
 )
+from awesome_agent.memory.policy import safe_mem0_query
 
 MEM0_TIMEOUT_SECONDS = 3.0
 MEM0_MAX_RESULTS = 8
@@ -149,12 +150,15 @@ class Mem0CloudAdapter:
         workspace_key: str,
         limit: int = MEM0_MAX_RESULTS,
     ) -> tuple[CloudMemory, ...]:
+        safe_query = safe_mem0_query(query)
+        if safe_query is None:
+            raise _error("mem0_query_filtered", "search")
         bounded_limit = max(1, min(limit, MEM0_MAX_RESULTS))
         filters = _recall_filters(user_id, workspace_key)
         payload = await self._call(
             "search",
             self._client.search(
-                query,
+                safe_query,
                 filters=filters,
                 limit=bounded_limit,
             ),

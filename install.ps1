@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$Version = "1.3.1"
+$Version = "1.4.0"
 $UvVersion = "0.11.28"
 $NodeVersion = "22.23.1"
 $UvSha256 = "0a23463216d09c6a72ff80ef5dc5a795f07dc1575cb84d24596c2f124a441b7b"
@@ -196,6 +196,71 @@ function Reconcile-InstallTransaction([string]$InstallRoot) {
         }
     }
 }
+
+# BEGIN STAGED CORE CHECK
+function New-StagedCoreWrapper([string]$CoreBin, [string]$PythonRelative) {
+    $CoreWrapper = Join-Path $CoreBin "awesome-core.cmd"
+    $CoreWrapperBody = @"
+@echo off
+set "APP_ROOT=%~dp0..\..\.."
+set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
+"%APP_ROOT%\$PythonRelative" -c "import site,sys; site.addsitedir(sys.argv.pop(1)); from awesome_agent.protocol.stdio import main; main()" "%PYTHONPATH%" %*
+"@
+    Set-Content -LiteralPath $CoreWrapper -Value $CoreWrapperBody -Encoding Ascii
+}
+
+function Assert-StagedCore([string]$Stage, [string]$Node, [string]$StagedApp) {
+    $ProbeRoot = Join-Path $Stage "core-check"
+    $ProbeHome = Join-Path $ProbeRoot "home"
+    $Workspace = Join-Path $ProbeRoot "workspace"
+    New-Item -ItemType Directory -Path $ProbeRoot | Out-Null
+    New-Item -ItemType Directory -Path $ProbeHome, $Workspace | Out-Null
+    $CoreBin = Join-Path $StagedApp "core\.venv\Scripts"
+    $Wrapper = Join-Path $CoreBin "awesome-core.cmd"
+    $Probe = Join-Path $StagedApp "tui\dist\cli\install-probe.js"
+    $System32 = Join-Path $env:SystemRoot "System32"
+    $Start = [Diagnostics.ProcessStartInfo]::new()
+    $Start.FileName = $Node
+    $Start.Arguments = '"{0}" "{1}"' -f $Probe, $Wrapper
+    $Start.WorkingDirectory = $Workspace
+    $Start.UseShellExecute = $false
+    $Start.CreateNoWindow = $true
+    $Start.RedirectStandardOutput = $true
+    $Start.RedirectStandardError = $true
+    $Variables = $Start.EnvironmentVariables
+    $Variables.Clear()
+    $Variables["SystemRoot"] = $env:SystemRoot
+    $Variables["windir"] = $env:SystemRoot
+    $Variables["ComSpec"] = Join-Path $System32 "cmd.exe"
+    $Variables["PATH"] = "$CoreBin;$System32"
+    $Variables["PATHEXT"] = ".COM;.EXE;.BAT;.CMD"
+    foreach ($Name in @("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")) {
+        $Variables[$Name] = $ProbeHome
+    }
+    $Variables["AWESOME_HOME"] = Join-Path $ProbeHome ".awesome"
+    $Variables["TEMP"] = $ProbeRoot
+    $Variables["TMP"] = $ProbeRoot
+    foreach ($Name in @("PYTHONUTF8", "PYTHONNOUSERSITE", "PYTHONSAFEPATH", "PYTHONDONTWRITEBYTECODE")) {
+        $Variables[$Name] = "1"
+    }
+    $Child = [Diagnostics.Process]::Start($Start)
+    try {
+        $Output = $Child.StandardOutput.ReadToEndAsync()
+        $Errors = $Child.StandardError.ReadToEndAsync()
+        if (-not $Child.WaitForExit(35000)) {
+            & (Join-Path $System32 "taskkill.exe") /PID $Child.Id /T /F | Out-Null
+            throw "Staged Core handshake timed out."
+        }
+        if ($Child.ExitCode -ne 0 -or -not $Output.Wait(1000) -or
+            -not $Errors.Wait(1000) -or $Output.Result.Trim() -cne "core-ready") {
+            throw "Staged Core handshake failed."
+        }
+    }
+    finally {
+        $Child.Dispose()
+    }
+}
+# END STAGED CORE CHECK
 
 function Install-LauncherAtomically(
     [string]$InstallRoot,
@@ -436,14 +501,7 @@ try {
     Assert-NativeSuccess "private Core install"
     $ResolvedApp = [IO.Path]::GetFullPath($StagedApp).TrimEnd("\") + "\"
     $PythonRelative = $ResolvedPython.Substring($ResolvedApp.Length)
-    $CoreWrapper = Join-Path $CoreBin "awesome-core.cmd"
-    $CoreWrapperBody = @"
-@echo off
-set "APP_ROOT=%~dp0..\..\.."
-set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
-"%APP_ROOT%\$PythonRelative" -c "import site,sys; site.addsitedir(sys.argv.pop(1)); from awesome_agent.protocol.stdio import main; main()" "%PYTHONPATH%" %*
-"@
-    Set-Content -LiteralPath $CoreWrapper -Value $CoreWrapperBody -Encoding Ascii
+    New-StagedCoreWrapper -CoreBin $CoreBin -PythonRelative $PythonRelative
     & $Node $NpmCli ci --omit=dev --ignore-scripts --prefix (Join-Path $StagedApp "tui")
     Assert-NativeSuccess "private TUI install"
 
@@ -458,8 +516,7 @@ set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
     finally {
         $env:PYTHONPATH = $OldPythonPath
     }
-    $NodeMajor = (& $Node -p `
-        'process.versions.node.split(String.fromCharCode(46))[0]').Trim()
+    $StagedNodeVersion = (& $Node -p 'process.versions.node').Trim()
     Assert-NativeSuccess "private Node version check"
     $OldPath = $env:PATH
     try {
@@ -471,10 +528,11 @@ set "PYTHONPATH=%APP_ROOT%\core\.venv\site-packages"
     finally {
         $env:PATH = $OldPath
     }
-    if ($PythonVersion -ne $Version -or $NodeMajor -ne "22" -or
+    if ($PythonVersion -ne $Version -or $StagedNodeVersion -ne $NodeVersion -or
         $CliVersion -ne $Version) {
         throw "Staged application version validation failed."
     }
+    Assert-StagedCore -Stage $Stage -Node $Node -StagedApp $StagedApp
     Write-Output "validated"
 
     Invoke-InstallTransaction `

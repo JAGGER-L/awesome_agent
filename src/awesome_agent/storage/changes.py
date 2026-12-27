@@ -165,6 +165,79 @@ class SQLiteChangeSetStore:
 
         return await self._database.read(read)
 
+    async def for_turns(
+        self, workspace_key: str, thread_id: str, turn_ids: tuple[str, ...]
+    ) -> list[tuple[ChangeSet, str | None]]:
+        """Read page records even when activity finalization was interrupted."""
+        if not turn_ids:
+            return []
+
+        def read(connection: sqlite3.Connection) -> list[tuple[ChangeSet, str | None]]:
+            placeholders = ",".join("?" for _ in turn_ids)
+            rows = connection.execute(
+                "SELECT c.change_set_id,c.turn_id,c.payload_json, "
+                "(SELECT a.operation_id FROM tool_activities a "
+                " WHERE a.thread_id = t.thread_id AND a.turn_id = c.turn_id "
+                " AND a.change_set_id = c.change_set_id "
+                "ORDER BY a.sequence, a.activity_id LIMIT 1) AS operation_id "
+                "FROM change_sets c JOIN turns t ON t.turn_id = c.turn_id "
+                "WHERE c.workspace_key = ? AND t.thread_id = ? "
+                f"AND c.turn_id IN ({placeholders}) "
+                "ORDER BY c.created_at, c.change_set_id",
+                (workspace_key, thread_id, *turn_ids),
+            )
+            return [
+                (record, row["operation_id"])
+                for row in rows
+                if (
+                    record := ChangeSet.model_validate_json(row["payload_json"])
+                ).workspace_key
+                == workspace_key
+                and record.turn_id == row["turn_id"]
+                and record.id == row["change_set_id"]
+            ]
+
+        return await self._database.read(read)
+
+    async def latest_sealed_for_thread(
+        self, workspace_key: str, thread_id: str
+    ) -> ChangeSet | None:
+        def read(connection: sqlite3.Connection) -> ChangeSet | None:
+            row = connection.execute(
+                "SELECT c.change_set_id,c.turn_id,c.payload_json FROM change_sets c "
+                "JOIN turns t ON t.turn_id = c.turn_id "
+                "WHERE c.workspace_key = ? AND t.thread_id = ? AND c.lifecycle != ? "
+                "ORDER BY c.created_at DESC, c.change_set_id DESC LIMIT 1",
+                (workspace_key, thread_id, ChangeLifecycle.OPEN.value),
+            ).fetchone()
+            if row is None:
+                return None
+            record = ChangeSet.model_validate_json(row["payload_json"])
+            if (
+                record.workspace_key != workspace_key
+                or record.turn_id != row["turn_id"]
+                or record.id != row["change_set_id"]
+            ):
+                return None
+            return record
+
+        return await self._database.read(read)
+
+    async def previous_identifier(
+        self, workspace_key: str, change_set_id: str
+    ) -> str | None:
+        def read(connection: sqlite3.Connection) -> str | None:
+            row = connection.execute(
+                "SELECT change_set_id FROM change_sets WHERE workspace_key = ? "
+                "AND (created_at, change_set_id) < (SELECT created_at, change_set_id "
+                "FROM change_sets WHERE workspace_key = ? AND change_set_id = ?) "
+                "ORDER BY created_at DESC, change_set_id DESC LIMIT 1",
+                (workspace_key, workspace_key, change_set_id),
+            ).fetchone()
+            return str(row["change_set_id"]) if row is not None else None
+
+        return await self._database.read(read)
+
     async def list_open(self, workspace_key: str) -> list[ChangeSet]:
         def read(connection: sqlite3.Connection) -> list[ChangeSet]:
             rows = connection.execute(

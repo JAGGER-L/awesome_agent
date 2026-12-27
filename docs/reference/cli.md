@@ -1,11 +1,11 @@
 # CLI and keyboard reference
 
 The public `awesome` executable provides an Ink terminal interface, a headless
-single-Turn mode, and local User Skill package management. The official
+single-Turn mode, Workspace trust management and local User Skill package management. The official
 installers bundle a private Node.js 22.23.1 runtime, so an installer user does
 not need Node preinstalled. Running from source or installing the npm package
 directly requires Node.js 22.23.1 or newer. The Ink interface additionally
-requires interactive stdin and stdout; `awesome run` and non-prompting
+requires interactive stdin and stdout. `awesome run`, `awesome trust` and non-prompting
 `awesome skills` commands are the supported non-interactive surfaces. The
 client starts one private `awesome-core` process discovered through its launch
 environment; Core performs every model, state, tool, and Skill-package
@@ -16,6 +16,8 @@ operation.
 ```text
 Usage: awesome [--continue | --resume [thread_id]]
        awesome run <prompt> [--new | --thread <id>] [options]
+       awesome trust status
+       awesome trust revoke <workspace_key>
        awesome skills list
        awesome skills install <local-directory-or-zip> [--replace]
        awesome skills remove <name> [--yes]
@@ -30,10 +32,15 @@ Headless run options:
   --new                  Create a new thread (default)
   --thread <id>          Run in the selected existing thread
   --format <text|json>   Select final output format (default: text)
-  --trust-workspace      Trust this workspace for the current startup flow
+  --trust-workspace      Persist trust for this canonical path across sessions
   --permission-mode <request_approval|accept_edits|full_access>
                          Select the process-local permission mode
   --allow-network        Declare network intent for this process only
+
+Workspace trust:
+  status                 Show the current canonical path, key and saved trust
+  revoke <workspace_key> Remove trust here only. Close active sessions first.
+                         History, credentials and extension settings remain.
 
 Skill management:
   list                   List installed User Skills
@@ -51,6 +58,8 @@ Skill management:
 | `awesome --resume <thread_id>` | Resume one exact or accepted abbreviated Thread ID. |
 | `awesome run "<prompt>"` | Run one Turn in a new Thread and print its final answer. |
 | `awesome run "<prompt>" --thread <id>` | Run one Turn in the exact existing Thread. |
+| `awesome trust status` | Show the canonical startup directory, key and saved trust. |
+| `awesome trust revoke <workspace_key>` | Revoke only this directory's trust using the complete key. |
 | `awesome skills list` | List valid installed User Skill packages by name. |
 | `awesome skills install <path>` | Validate, stage, and publish one local directory or ZIP with a no-replace rename. |
 | `awesome skills install <path> --replace` | Replace an installed package through a recoverable quarantine transaction. |
@@ -58,8 +67,14 @@ Skill management:
 | `awesome -V`, `awesome --version` | Print the numeric product version and exit. |
 | `awesome -h`, `awesome --help` | Print help and exit. |
 
-Interactive launch flags cannot be combined. Headless options apply only after
-`run`; `--new` and `--thread` are mutually exclusive. No other public launch
+Interactive launch flags cannot be combined in either order. Bare `--resume`
+opens the picker. An explicit ID or prefix must contain a non-whitespace
+character, cannot start with a hyphen after leading whitespace, and can be
+at most 128 characters long. Core resolves the ID or unique prefix.
+For example, `awesome --resume --help` exits with code 2 before Core starts.
+
+Headless options apply only after `run`. Choose at most one of `--new` and
+`--thread`. No other public launch
 flags are accepted. Unknown or malformed arguments print the same usage
 contract to stderr and exit with code 2. `skills list`, `skills install`, and
 `skills remove --yes` do not require a TTY. A removal without `--yes` requires
@@ -70,6 +85,20 @@ The startup directory is the workspace. Trust, local state compatibility, and
 Core/TUI protocol compatibility are resolved before normal input is admitted.
 See [files and state](files-and-state.md) and
 [Protocol v5](protocol.md).
+
+## Review or revoke trust
+
+In the project directory, run `awesome trust status` and verify the canonical
+path. Trust persists across restarts, including headless `--trust-workspace`.
+Close sessions using this directory, then copy the full `awesome trust revoke
+<workspace_key>` line printed by status. The key confirms the target.
+A prefix, a different directory's key and `--yes` cannot authorize removal.
+
+Both commands work without a TTY, then exit. They never activate the
+Workspace. A busy session or incompatible database blocks removal. Repeating
+removal for an untrusted directory reports “Not trusted”. The next startup
+asks for trust again. History, credentials, journal and extension settings
+remain. Headless runs without fresh consent exit 3 if trust is required.
 
 ## Local Skill package management
 
@@ -141,6 +170,12 @@ same trust, state preflight, configuration, Thread/Turn lifecycle, private
 Core, and Application facade as the interactive surface. It does not create a
 second runtime or a public remote API.
 
+Pass the complete `thread_id` from a previous `--format json` result. For example,
+store that field in `id` and use `awesome run "Continue" --thread "$id"`.
+Interactive `--resume` accepts unique prefixes. With `run --thread`, a unique
+prefix or missing Thread exits 1. An ambiguous prefix requires selection and exits 3. No permission change
+or Turn submission follows any of these failures, and stdout stays empty.
+
 `--trust-workspace` accepts the trust prompt for the canonical startup
 Workspace. Without it, required trust or any other unresolved startup
 interaction exits with code 3. `--permission-mode` requests one of the three
@@ -155,12 +190,17 @@ cancellation and exits with code 3.
 enable Web by itself, cannot create a Thread grant or resolve another
 interaction, and never bypasses a hard denial.
 
+A partial stream, length-truncated answer, filtered result or missing finish
+fails with exit code 1 and empty stdout, even if text was visible during the
+Turn. A complete summary generated with tools disabled at the budget limit can
+still succeed.
+
 With `--format text`, stdout contains only the durable final assistant text
 followed by one newline. With `--format json`, stdout contains one compact JSON
 document followed by one newline:
 
 ```json
-{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":null,"usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
+{"version":2,"type":"awesome.run.result","thread_id":"...","turn_id":"...","text":"... [[S1]]","citations":[{"id":"S1","title":"Example","url":"https://example.com/source"}],"termination_reason":"completed","usage":{"input_tokens":0,"output_tokens":0,"reasoning_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"model_calls":0,"tool_calls":0,"provider_retries":0,"compressions":0,"web_requests":1,"active_execution_seconds":0}}
 ```
 
 The JSON document is versioned independently from Protocol v5. Version 2 adds
@@ -233,7 +273,8 @@ used; IME pre-edit rendering remains the terminal host's responsibility.
 - Escape closes the command list without changing the draft.
 - Pickers and Trust, Approval, Auth, Secret, Recovery, and Fatal surfaces own
   input exclusively while visible. Up/Down chooses, Enter confirms, and Escape
-  cancels or denies according to that surface.
+  cancels or denies according to that surface. In Recovery, Escape opens exit
+  options without deciding. The initial choice returns to recovery.
 - Ctrl+O toggles all bounded expandable detail, including Thinking, tool
   sequences, diagnostics, Diff, Undo, and Redo output.
 
@@ -262,8 +303,9 @@ accepted unless `/quit` is recalled before execution.
 
 ## Terminal and process failures
 
-The CLI exits before startup when Node is older than 22. Interactive launches
-also require both terminal streams to be TTYs; `awesome run` does not. Loss of
+Core startup requires a stable Node.js release of at least 22.23.1.
+The CLI handles `--version` and `--help` before this check. Interactive launches
+also require TTY input and output. `awesome run` works with pipes. Loss of
 Core, malformed NDJSON, protocol or version
 incompatibility, and unexpected UI exceptions are fatal surfaces. Request-level
 product errors remain transcript feedback and do not masquerade as process

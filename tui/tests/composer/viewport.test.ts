@@ -7,6 +7,23 @@ import {
 } from "../../src/composer/viewport.js";
 
 describe("computeViewport", () => {
+  it.each([
+    36, 60, 80, 120,
+  ])("places a cursor before the wide glyph on the wrapped row at %i", (width) => {
+    const prefix = "a".repeat(width - 1);
+    expect(computeViewport(`${prefix}界`, width - 1, width)).toMatchObject({
+      rows: [prefix, "界"],
+      cursorRow: 1,
+      cursorColumn: 0,
+    });
+  });
+  it("uses the same widths for flags, tabs, combining marks and ZWJ clusters as tables", () => {
+    const raw = "🇨🇳\te\u0301👩‍💻";
+    expect(computeViewport(raw, graphemeCount(raw), 12)).toMatchObject({
+      rows: ["🇨🇳    e\u0301👩‍💻"],
+      cursorColumn: 9,
+    });
+  });
   it.each([40, 60, 120])("soft-wraps at %i columns", (width) => {
     const value = "x".repeat(width + 1);
     const viewport = computeViewport(value, graphemeCount(value), width);

@@ -11,6 +11,8 @@ describe("TrustPrompt", () => {
       ).lastFrame() ?? "";
     expect(frame).toContain("E:\\projects\\awesome");
     expect(frame).toContain("Quick safety check");
+    expect(frame).toContain("canonical path");
+    expect(frame).toContain("awesome trust status");
     expect(frame).toContain("read, edit, and execute files");
     expect(frame).toContain("1. Yes, I trust this folder");
     expect(frame).toContain("2. No, exit");

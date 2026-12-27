@@ -54,7 +54,9 @@ from awesome_agent.core.safe_files import (
     UnsafePathError,
     lexical_absolute,
 )
+from awesome_agent.core.skill_names import SKILL_NAME_PATTERN, is_skill_name
 from awesome_agent.extensions.skills.manifest import (
+    SkillFieldError,
     decode_skill_manifest,
     parse_skill_manifest,
 )
@@ -113,7 +115,7 @@ class SkillPackageError(RuntimeError):
 class InstalledSkillPackage(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     description: str = Field(min_length=1, max_length=500)
     allowed_tools: tuple[str, ...] = Field(default=(), max_length=128)
 
@@ -121,7 +123,7 @@ class InstalledSkillPackage(BaseModel):
 class SkillPackageMutation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     action: SkillPackageAction
     restart_required: Literal[True] = True
 
@@ -158,7 +160,7 @@ class _TransactionMarker(BaseModel):
     version: Literal[1] = 1
     action: Literal["install", "replace", "remove"]
     phase: Literal["prepared", "quarantined", "published"]
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     stage_name: str | None = Field(default=None, pattern=_INTERNAL_NAME_PATTERN)
     quarantine_name: str | None = Field(
         default=None,
@@ -1500,6 +1502,8 @@ def _snapshot_from_files(
             root_path=Path("."),
             expected_name=expected_name,
         )
+    except SkillFieldError as error:
+        raise _invalid_package(str(error)) from error
     except (UnicodeError, ValueError) as error:
         raise _invalid_package("Skill package manifest is invalid.") from error
     return _PackageSnapshot(
@@ -1686,17 +1690,7 @@ def _validate_component(component: str) -> None:
 
 
 def _validate_skill_name(name: str) -> None:
-    if (
-        not name
-        or len(name) > 64
-        or not name[0].islower()
-        or not name[0].isascii()
-        or any(
-            not (character.isascii() and (character.islower() or character.isdigit()))
-            and character != "-"
-            for character in name[1:]
-        )
-    ):
+    if not is_skill_name(name):
         raise _invalid_package("Skill package name is invalid.")
 
 

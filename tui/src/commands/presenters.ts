@@ -1,3 +1,4 @@
+import { visibleControls } from "../layout/literal.js";
 import type { CommandName, CommandPayload } from "../protocol/commands.js";
 import type { HelpResult } from "./help.js";
 
@@ -110,13 +111,79 @@ export function presentCommandPayload(
             ),
           }),
         ),
-        { label: "Total", value: formatTokenCount(payload.total_tokens) },
-        { label: "Budget", value: formatTokenCount(payload.budget_tokens) },
+        {
+          label: "Snapshot estimate",
+          value: formatTokenCount(payload.total_tokens),
+        },
+        {
+          label: "Configured total",
+          value: formatTokenCount(payload.budget_tokens),
+        },
+        { label: "Limits and sources", value: "/context details" },
+      ]);
+    case "context_details":
+      return panel("/context details", [
+        {
+          label: "Current input limit",
+          value:
+            payload.current_input_limit?.toString() ??
+            "Unavailable · check /doctor",
+        },
+        {
+          label: "Latest snapshot",
+          value: payload.snapshot_turn_id ?? "None recorded",
+        },
+        ...(payload.snapshot_turn_id
+          ? [
+              {
+                label: "Snapshot estimate",
+                value: String(payload.snapshot_estimated_tokens),
+              },
+              {
+                label: "Snapshot input limit",
+                value: payload.snapshot_input_limit?.toString() ?? "Unknown",
+              },
+              {
+                label: "Summary through",
+                value: payload.summary_through
+                  ? `#${payload.summary_through}`
+                  : "No recorded coverage",
+              },
+              {
+                label: "History entries omitted",
+                value: payload.omitted_history_entries?.toString() ?? "Unknown",
+              },
+              {
+                label: "Truncated sources",
+                value: String(payload.truncated_sources),
+              },
+              {
+                label: "Explicit paths",
+                value: `${payload.files.length} of ${payload.file_count}`,
+              },
+              ...payload.files.map((item, index) => ({
+                label: `Path ${index + 1}`,
+                value: `${visibleControls(item.path)} · ~${item.estimated_tokens} tokens${item.truncated ? " · truncated" : ""}`,
+              })),
+            ]
+          : []),
       ]);
     case "compact":
+      if (
+        payload.usage.model_calls === 0 &&
+        payload.new_covered_entry_sequence ===
+          payload.old_covered_entry_sequence
+      ) {
+        return {
+          kind: "progress",
+          message:
+            "Context unchanged · latest 4 completed turns are kept · no new earlier history · 0 model calls",
+          tone: "info",
+        };
+      }
       return {
         kind: "progress",
-        message: "Context compressed",
+        message: `Context compressed · through #${payload.new_covered_entry_sequence} · ${payload.usage.model_calls} model call${payload.usage.model_calls === 1 ? "" : "s"}`,
         tone: "success",
       };
     case "model":
@@ -158,7 +225,13 @@ export function presentCommandPayload(
               ? { changeSetId: payload.change_set_id }
               : {}),
           }
-        : { kind: "empty", title, message: "No workspace changes" };
+        : {
+            kind: "empty",
+            title: payload.change_set_id
+              ? `${title} · ${payload.change_set_id}`
+              : title,
+            message: "No recorded file changes in this selection",
+          };
     case "change":
       return {
         kind: "change",
@@ -257,7 +330,9 @@ export function presentCommandPayload(
         { label: "Local", value: payload.local_enabled ? "On" : "Off" },
         {
           label: "Cloud · Mem0",
-          value: payload.cloud_enabled ? "On" : "Off",
+          value: payload.cloud_enabled
+            ? "On across sessions and workspaces · automatic search with eligible task text and optional fact storage"
+            : "Off · does not delete saved cloud data",
         },
       ]);
     case "memory_document":
@@ -296,6 +371,15 @@ export function presentCommandPayload(
         },
         { label: "Model", value: snapshot.model_identity.effective_model },
         { label: "Credentials", value: statusCredential(snapshot) },
+        ...(snapshot.configuration_valid
+          ? []
+          : [
+              {
+                label: "Configuration",
+                value: "Invalid · check /doctor",
+                status: "danger" as const,
+              },
+            ]),
         { label: "Permissions", value: humanize(snapshot.permission_mode) },
         {
           label: "Context",
@@ -330,27 +414,44 @@ export function presentCommandPayload(
         },
       ]);
     }
-    case "usage":
+    case "usage": {
+      const unknown =
+        payload.usage.model_calls > 0 &&
+        [
+          payload.usage.input_tokens,
+          payload.usage.output_tokens,
+          payload.usage.reasoning_tokens,
+          payload.usage.cache_read_tokens,
+          payload.usage.cache_write_tokens,
+        ].every((value) => value === 0);
+      const usageTokens = (count: number) =>
+        unknown ? "Unknown" : formatTokenCount(count);
       return panel(title, [
         {
+          label: "Token source",
+          value: unknown
+            ? "No token counts available"
+            : "Provider totals · missing fields may show 0",
+        },
+        {
           label: "Input tokens",
-          value: formatTokenCount(payload.usage.input_tokens),
+          value: usageTokens(payload.usage.input_tokens),
         },
         {
           label: "Output tokens",
-          value: formatTokenCount(payload.usage.output_tokens),
+          value: usageTokens(payload.usage.output_tokens),
         },
         {
           label: "Reasoning tokens",
-          value: formatTokenCount(payload.usage.reasoning_tokens),
+          value: usageTokens(payload.usage.reasoning_tokens),
         },
         {
           label: "Cache read tokens",
-          value: formatTokenCount(payload.usage.cache_read_tokens),
+          value: usageTokens(payload.usage.cache_read_tokens),
         },
         {
           label: "Cache write tokens",
-          value: formatTokenCount(payload.usage.cache_write_tokens),
+          value: usageTokens(payload.usage.cache_write_tokens),
         },
         { label: "Model calls", value: `${payload.usage.model_calls}` },
         { label: "Tool calls", value: `${payload.usage.tool_calls}` },
@@ -359,12 +460,13 @@ export function presentCommandPayload(
           value: `${payload.usage.provider_retries}`,
         },
         { label: "Compressions", value: `${payload.usage.compressions}` },
-        { label: "Web requests", value: `${payload.usage.web_requests}` },
+        { label: "Web reservations", value: `${payload.usage.web_requests}` },
         {
           label: "Active execution",
           value: formatDuration(payload.usage.active_execution_seconds),
         },
       ]);
+    }
     case "doctor":
       return panel(
         title,

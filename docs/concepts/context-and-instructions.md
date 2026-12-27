@@ -22,7 +22,7 @@ current request + open tool chain -+
 
 Every retained source becomes a context-manifest item with its kind, source ID,
 order, estimated Tokens, content hash, and truncation state. `/context` shows
-the latest meaningful manifest and budget without exposing credentials.
+category estimates from the latest retained manifest and the configured total.
 
 ## Authority Is Not Determined by File Format
 
@@ -103,16 +103,23 @@ Exact defaults and limits are in the
 
 ## Compression
 
-When context approaches its threshold, Awesome can summarize older completed
-Turns while retaining recent Turns in full. The summarization prompt asks the
-model to retain goals, decisions, files changed, validation, failures,
-direct-command outcomes, and unresolved work. The result is stored with the
-sequence it covers and is itself shown in the manifest; exact wording and
-details from the summarized Turns can still be lost.
+Awesome leaves the newest four completed Turns out of compression. When space
+is tight it selects the newest complete question and answer pairs first, then
+direct commands, and reports omissions. Only selected entries reach the model.
+Restate an essential constraint if it fell outside the current input.
+
+The ordinary prompt and new summaries both exclude failed, cancelled and
+unfinished Turns from past history. The current input remains mandatory.
+Each summary request combines the previous summary with a bounded prefix of
+eligible history ending at a completed answer. A long backlog can take several
+requests. If even the first pair and preceding commands cannot fit, no summary
+request is sent and coverage stays unchanged. Existing summaries are preserved.
+The prompt asks the model to retain goals, decisions, files changed, validation,
+failures, direct-command outcomes and unresolved work. Details may still be lost.
 
 ```text
 older completed Turns --model summary--> durable Thread summary
-recent four completed Turns ---------------------------> retained verbatim
+recent four completed Turns ---------------------------> eligible as full pairs
 current/open work -------------------------------------> retained verbatim
 ```
 
@@ -137,11 +144,16 @@ Use:
 /doctor
 ```
 
-`/context` answers what was assembled; `/usage` answers what the Thread has
-consumed; `/compact` changes the Thread summary; `/doctor` explains a rejected
-Workspace instruction file. If the model appears to ignore a file, confirm
-that it is present in the context manifest or reference it explicitly with
-`@path`.
+Use `/context details` to compare today's input limit with the retained
+snapshot. Omitted history counts eligible messages and direct commands
+before that Turn, excluding recorded summary coverage. Explicit paths
+are a filtered sample of up to eight. A missing name in that sample alone
+cannot establish exclusion. Use `@path` to request a specific file.
+
+`/usage` totals the observed Turn counters. If every token counter is zero
+despite recorded attempts, Ink displays Unknown. Partial reports may still
+include zeros for missing fields. `/compact` counts attempts separately.
+`/doctor` explains rejected workspace instructions.
 
 For extension-specific context, read [Memory](../extensions/memory.md) and
 [Skills](../extensions/skills.md). For implementation ownership, see the

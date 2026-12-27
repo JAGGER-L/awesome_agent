@@ -12,6 +12,17 @@ function insert(text: string) {
 }
 
 describe("composerReducer", () => {
+  it("places the insertion point after clusters that form across input chunks", () => {
+    let state = insert("ex");
+    state = composerReducer(state, { type: "left" });
+    state = composerReducer(state, { type: "insert", text: "\u0301" });
+    expect(state.cursorGrapheme).toBe(1);
+    state = composerReducer(state, { type: "insert", text: "\t" });
+    expect(state.value).toBe("e\u0301\tx");
+    expect(state.viewport.cursorColumn).toBe(5);
+    state = composerReducer(state, { type: "backspace" });
+    expect(state.value).toBe("e\u0301x");
+  });
   it.each([
     "abc",
     "中文",

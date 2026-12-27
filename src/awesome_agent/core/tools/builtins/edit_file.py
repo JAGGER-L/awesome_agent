@@ -5,6 +5,7 @@ from typing import cast
 from pydantic import BaseModel, Field
 
 from awesome_agent.core.changes import ChangeJournal, NodeSnapshot
+from awesome_agent.core.changes.errors import ChangeCapacityExceeded
 from awesome_agent.core.changes.models import FileChangeKind, FileNodeType
 from awesome_agent.core.filesystem import (
     MutationTargetChanged,
@@ -48,11 +49,19 @@ def create_edit_file_handler(journal: ChangeJournal) -> ToolHandler:
             with WorkspaceFileTransaction(safe) as transaction:
                 opened = transaction.read_regular(max_bytes=MAX_FILE_BYTES)
                 assert opened is not None
-                content, occurrences = _edited_content(
+                text, occurrences, capture_bytes = _plan_edit(
                     opened.data,
                     options,
                     safe.relative.as_posix(),
                 )
+                await journal.preflight_batch(
+                    change_set_id=context.change_set_id,
+                    additional_nodes=1,
+                    additional_bytes=capture_bytes,
+                )
+                content = text.replace(
+                    options.old_string, options.new_string, occurrences
+                ).encode("utf-8")
                 mode = opened.snapshot.mode
                 change = await journal.apply_file_mutation(
                     change_set_id=context.change_set_id,
@@ -64,6 +73,12 @@ def create_edit_file_handler(journal: ChangeJournal) -> ToolHandler:
                         mode=mode,
                     ),
                 )
+        except ChangeCapacityExceeded as error:
+            raise ExpectedToolFailure(
+                ToolErrorCode.EXECUTION_FAILED,
+                f"{error} Split the edit into smaller changes across Turns.",
+                metadata={"path": safe.relative.as_posix()},
+            ) from error
         except WorkspaceFileTooLarge as error:
             raise ExpectedToolFailure(
                 ToolErrorCode.EXECUTION_FAILED,
@@ -97,11 +112,11 @@ def create_edit_file_handler(journal: ChangeJournal) -> ToolHandler:
     return edit_file
 
 
-def _edited_content(
+def _plan_edit(
     data: bytes,
     options: EditFileArguments,
     relative_path: str,
-) -> tuple[bytes, int]:
+) -> tuple[str, int, int]:
     if b"\x00" in data:
         raise ExpectedToolFailure(
             ToolErrorCode.EXECUTION_FAILED,
@@ -131,6 +146,13 @@ def _edited_content(
             metadata={"path": relative_path},
         )
 
-    count = -1 if options.replace_all else 1
-    updated = text.replace(options.old_string, options.new_string, count)
-    return updated.encode("utf-8"), occurrences
+    # Match the Journal's distinct before/after snapshots. UTF-8 decoding
+    # preserves BOM and newlines, and count() uses the same non-overlapping
+    # matches as replace(). Never allocate the expanded text before admission.
+    capture_bytes = len(data)
+    if options.old_string != options.new_string:
+        delta = len(options.new_string.encode("utf-8")) - len(
+            options.old_string.encode("utf-8")
+        )
+        capture_bytes += len(data) + occurrences * delta
+    return text, occurrences, capture_bytes

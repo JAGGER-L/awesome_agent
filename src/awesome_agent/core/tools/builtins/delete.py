@@ -131,6 +131,7 @@ def create_delete_handler(journal: ChangeJournal) -> ToolHandler:
                     await journal.preflight_batch(
                         change_set_id=context.change_set_id,
                         additional_nodes=len(nodes),
+                        targets=tuple(node.mutation for node in nodes),
                         additional_bytes=sum(node.content_bytes for node in nodes),
                     )
                 except ChangeCapacityExceeded as error:

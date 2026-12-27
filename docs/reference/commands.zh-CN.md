@@ -14,8 +14,8 @@ Ink。Slash Command 是产品控制输入：它会显示在终端 transcript 中
 | `/fork [turn_id]` | 零或一个 Turn ID | 将截至一个终态 Turn 的前缀物化为独立 Thread，并选中它。 |
 | `/retry [turn_id]` | 零或一个 Turn ID | 在一个终态 Turn 之前物化分支，并全新执行其请求。 |
 | `/search <query> [thread_id]` | 一个 query token（多词时加引号），随后可选精确结果 ID | 搜索当前 Workspace、打开 picker，或恢复选中的匹配 Thread。 |
-| `/context` | 无参数 | 显示最新的活动上下文类别、实际 token 数和预算。 |
-| `/compact` | 无参数 | 立即构建并持久化新的对话摘要。 |
+| `/context [details]` | 可选 `details` | 显示最近保留的上下文快照分类估算和配置总量。详情包含快照所属 Turn、输入上限、省略情况和最多八条显式路径。 |
+| `/compact` | 无参数 | 保留最近四个已完成 Turn，总结更早的可用历史。无新增候选时覆盖位置不变，报告零次调用。 |
 | `/auth [deepseek\|kimi\|mem0\|tavily]` | 正常使用时为零或一个 service | 通过 picker 选择并管理 Environment 或 Awesome API-key 来源。 |
 | `/model [deepseek\|kimi]` | 正常使用时为零或一个 Provider | 选择 Provider/model；更新当前 Thread 和用户默认值。 |
 | `/thinking [on\|off]` | 零或一个值 | 显示 picker，或设置当前 Thread 后续 Turn 的 Thinking。 |
@@ -31,8 +31,8 @@ Ink。Slash Command 是产品控制输入：它会显示在终端 transcript 中
 | `/web [on\|off\|status\|revoke]` | 零或一个 action | 检查或原子启用/关闭 Tavily Web 工具，或清除当前 Thread network grant。 |
 | `/memory [local ...\|mem0 ...]` | 见下文 | 检查、启用、搜索或修改 Memory。 |
 | `/status` | 无参数 | 显示已选择 Thread 和 runtime 状态快照。 |
-| `/usage` | 无参数 | 显示已选择 Thread 累计观察到的 usage。 |
-| `/doctor` | 无参数 | 检查配置、状态/checkpoint、Workspace instructions 和已配置 Provider。 |
+| `/usage` | 无参数 | 汇总所选 Thread 各 Turn 观察到的用量。提供商未报告的 token 字段可能按零计。独立的 `/compact` 单独返回本次用量。 |
+| `/doctor` | 无参数 | 检查配置、状态/checkpoint、Workspace instructions，并联网验证已配置的 DeepSeek、Kimi 凭据。 |
 | `/config` | 无参数 | 显示来源类别以及凭据是否存在/已选择，绝不显示秘密值。 |
 
 `/rename` 用空格连接解析后的 token。空标题会被拒绝。超过 100 个可见字符的标题会被拒绝，
@@ -87,6 +87,12 @@ Provider 拒绝的 key 不会保存。Mem0 与 Tavily 不同：`/auth mem0` 和 
 假定配置、Application SQLite 或 checkpoint 服务健康。Application SQLite 会通过进程级
 owning connection 运行有界只读 `quick_check`，checkpoint readiness 则通过 checkpoint
 saver 检查；两者都不会修复或重写状态。
+
+默认情况下，`/diff`、`/undo` 和 `/redo` 跨 Thread 选择当前工作区最新创建的一条记录，
+不会搜索更早的可用对象。结果与可定位目标的错误会标出 ID。可逆空集合能改变日志状态，恢复文件数为零。
+
+已选定 ID 的 `/diff` 为空且工作区有更早记录时，会提示 `/diff <previous_id>`，不改变默认选择。
+`/status` 的统计也包含缺少审计的已封存 Turn 记录。
 
 ## Memory 子命令
 

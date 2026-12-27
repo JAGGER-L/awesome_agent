@@ -19,10 +19,28 @@ older known record:
 /diff <change_set_id>
 ```
 
-Text files render as a bounded unified diff. Binary files show before/after
-byte counts; directory and symlink records show their node-type change. An
-empty result means there is no selected recorded file delta, not that an
-arbitrary shell command had no effect.
+The view compares the recorded before and after snapshots. It does not read
+the current working tree. Binary files show byte counts. Directory and symlink
+records show their node-type change. An empty result means the selected record
+contains no managed file changes. Shell effects may still exist.
+
+Text hunks and history counts use the same edits. A missing final newline is
+marked explicitly. The preview marks truncation at 30,000 characters. When
+both snapshots total more than 2 MiB or 20,000 lines, or the remaining
+comparison budget is insufficient, the preview marks a whole-file replacement
+and omits line detail. In that case the counts cover all removed and added
+lines, including identical lines. This affects presentation only. The stored
+snapshots used for restoration remain intact.
+
+An interrupted write may leave a sealed record with no file changes. When
+available, the empty diff offers the exact command for the preceding Workspace
+record. The default target of `/undo` and `/redo` stays on the latest record.
+
+If startup asks about a tool, compare the recorded paths and lifecycle with
+your files before choosing Retry. The action may run twice. Abort ends the
+Turn and leaves file changes in place. After the decision, use the displayed
+`/diff <change_set_id>` even if history says “No linked tool activity”.
+That label means the journal has no matching activity for that set.
 
 ## What Is Reversible
 
@@ -59,9 +77,14 @@ match the ChangeSet's expected “after” state. If you or another process edit
 one file after the Turn, `/undo` returns a Workspace conflict and changes none
 of the set.
 
-When a conflict is legitimate, do not force the old restore. Compare the
-current file with `/diff` and manually integrate the desired portion in a new
-Turn.
+If another editor changes a path between tool calls in the same Turn, the
+next recorded mutation on that path is refused. Review the file before
+starting a new Turn. For older sets with a gap between edits, `/diff` shows
+separate edits and both undo and redo refuse the entire set.
+
+When a conflict is legitimate, keep your edits. Read the current file
+separately, compare it with the recorded snapshots in `/diff` and manually
+integrate the desired portion in a new Turn.
 
 ## Redo an Undone Set
 

@@ -16,6 +16,7 @@ from awesome_agent.conversation.materialization import (
     materialization_source_fingerprint,
 )
 from awesome_agent.conversation.models import (
+    RecoveryCandidate,
     Thread,
     ThreadEntry,
     ThreadEntryKind,
@@ -163,6 +164,42 @@ class SQLiteConversationRepositories:
             lambda connection: self._threads.list(workspace_key, connection=connection)
         )
 
+    async def recovery_candidates(
+        self, workspace_key: str, *, checkpoint_ids: frozenset[str] | None
+    ) -> Sequence[RecoveryCandidate]:
+        def select(connection: sqlite3.Connection) -> tuple[RecoveryCandidate, ...]:
+            # An empty inventory can use idx_turns_one_in_progress. A partial
+            # inventory must never exclude an older terminal checkpoint.
+            condition = ""
+            params = [workspace_key]
+            if checkpoint_ids is not None:
+                condition = "AND (turns.status = 'in_progress'"
+                if checkpoint_ids:
+                    placeholders = ",".join("?" for _ in checkpoint_ids)
+                    condition += f" OR turns.turn_id IN ({placeholders})"
+                    params.extend(checkpoint_ids)
+                condition += ")"
+            rows = connection.execute(
+                f"""
+                SELECT turns.thread_id, turns.turn_id, turns.status
+                FROM turns
+                JOIN threads ON threads.thread_id = turns.thread_id
+                LEFT JOIN thread_entries AS question
+                  ON question.thread_id = turns.thread_id
+                 AND question.entry_id = turns.user_entry_id
+                WHERE threads.workspace_key = ? {condition}
+                ORDER BY threads.updated_at DESC, threads.thread_id,
+                         question.sequence, turns.turn_id
+                """,
+                params,
+            )
+            return tuple(
+                RecoveryCandidate(thread_id, turn_id, TurnStatus(status))
+                for thread_id, turn_id, status in rows
+            )
+
+        return await self._database.read(select)
+
     async def match_threads(
         self,
         workspace_key: str,
@@ -306,6 +343,44 @@ class SQLiteConversationRepositories:
         return await self._database.write(
             lambda connection: self._complete_turn(connection, assistant_entry, turn)
         )
+
+    async def reserve_web_request(
+        self,
+        turn_id: str,
+        *,
+        thread_id: str,
+        workspace_key: str,
+        count: int,
+        updated_at: datetime,
+    ) -> bool:
+        """Claim a new cumulative count in the Turn transaction before Web I/O."""
+
+        def reserve(connection: sqlite3.Connection) -> bool:
+            current = self._turns.get(turn_id, connection=connection)
+            thread = self._threads.get(thread_id, connection=connection)
+            if (
+                not current
+                or current.thread_id != thread_id
+                or not thread
+                or thread.workspace_key != workspace_key
+                or current.status is not TurnStatus.IN_PROGRESS
+                or type(count) is not int
+                or not current.usage.web_requests
+                < count
+                <= current.budgets.web_requests
+            ):
+                return False
+            # A checkpoint written by an older runtime may have a higher count.
+            updated = current.model_copy(
+                update={
+                    "usage": current.usage.with_web_reservations(count),
+                    "updated_at": max(updated_at, current.updated_at),
+                }
+            )
+            self._turns.update(updated, connection=connection)
+            return True
+
+        return await self._database.write(reserve)
 
     async def update_in_progress_turn(
         self,
@@ -589,6 +664,8 @@ class SQLiteConversationRepositories:
         if current is None:
             raise TurnNotFound(turn.id)
         require_turn_transition(current.status, TurnStatus.COMPLETED)
+        if turn.usage.web_requests < current.usage.web_requests:
+            raise ConversationConflict("Turn finalization lost a Web reservation.")
         if (
             current.context_manifest
             and current.context_manifest != turn.context_manifest
@@ -637,6 +714,8 @@ class SQLiteConversationRepositories:
         if current is None:
             raise TurnNotFound(turn.id)
         require_turn_transition(current.status, turn.status)
+        if turn.usage.web_requests < current.usage.web_requests:
+            raise ConversationConflict("Turn finalization lost a Web reservation.")
         if (
             current.context_manifest
             and current.context_manifest != turn.context_manifest

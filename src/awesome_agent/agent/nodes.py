@@ -5,7 +5,7 @@ import json
 from typing import cast
 
 from langgraph.runtime import Runtime
-from pydantic import JsonValue, TypeAdapter, ValidationError
+from pydantic import JsonValue, ValidationError
 
 from awesome_agent.agent.budgets import (
     BudgetDecision,
@@ -23,9 +23,16 @@ from awesome_agent.agent.finalization import (
     PostAnswerFinalizationRequest,
     PostAnswerFinalizationResult,
     collect_tool_citations,
+    deliverable_answer,
     validate_answer_citations,
 )
 from awesome_agent.agent.state import AgentState
+from awesome_agent.agent.window import (
+    available_tools,
+    checked_messages,
+    crossed_threshold,
+    fit_input,
+)
 from awesome_agent.core.tools import (
     ToolError,
     ToolErrorCode,
@@ -43,17 +50,14 @@ from awesome_agent.modeling import (
     ProviderId,
     ProviderRetrying,
     SelectedModel,
-    TextDelta,
+    StopReason,
     ToolCall,
     ToolChoice,
     ToolChoiceMode,
-    ToolDefinition,
     ToolResultMessage,
     TurnCompleted,
     TurnFailed,
 )
-
-_MESSAGES: TypeAdapter[tuple[ModelMessage, ...]] = TypeAdapter(tuple[ModelMessage, ...])
 
 
 async def prepare_context(
@@ -65,20 +69,14 @@ async def prepare_context(
     context = _context(runtime)
     prepared = await context.context_builder(state)
     updated = _copy(state)
-    updated["messages"] = [_message_dict(message) for message in prepared.messages]
-    updated["context_manifest"] = list(prepared.manifest)
-    updated["context_estimated_tokens"] = prepared.estimated_input_tokens
-    updated["context_effective_limit"] = prepared.effective_input_limit
-    updated["compression_requested"] = prepared.compression_recommended
-    updated["compression_reason"] = (
-        "automatic" if prepared.compression_recommended else None
-    )
-    await context.context_snapshot_recorder(prepared.manifest)
-    await context.event_projector.project_context(
-        source_count=len(prepared.manifest),
-        estimated_tokens=prepared.estimated_input_tokens,
-        compressed=False,
-    )
+    total = await fit_input(updated, context, prepared=prepared)
+    if total is not None:
+        recommended = prepared.compression_recommended or (
+            context.compression_threshold is not None
+            and total >= context.compression_threshold
+        )
+        updated["compression_requested"] = recommended
+        updated["compression_reason"] = "automatic" if recommended else None
     return updated
 
 
@@ -89,7 +87,11 @@ async def compress_context(
     context = _context(runtime)
     updated = _copy(state)
     reason = updated["compression_reason"] or "automatic"
-    if updated["model_calls"] >= context.budget.model_calls - 1:
+    if (
+        updated["model_calls"] >= context.budget.model_calls - 1
+        or updated["active_execution_seconds"]
+        >= context.budget.active_execution_seconds
+    ):
         updated["compression_requested"] = False
         updated["compression_reason"] = None
         if reason == "context_length":
@@ -115,11 +117,15 @@ async def compress_context(
         max(0, context.budget.provider_retries - updated["provider_retries"]),
         max(0, context.budget.model_calls - updated["model_calls"] - 2),
     )
+    started = context.monotonic()
     result = await context.compressor.compress(
         updated,
         max_provider_retries=max_provider_retries,
     )
     if result.attempted:
+        updated = add_active_segment(
+            updated, started_at=started, ended_at=context.monotonic()
+        )
         updated = charge_compression(updated)
         updated = charge_model_attempt(
             updated,
@@ -129,17 +135,7 @@ async def compress_context(
     updated["compression_requested"] = False
     updated["compression_reason"] = None
     if result.completed and result.prepared is not None:
-        prepared = result.prepared
-        updated["messages"] = [_message_dict(message) for message in prepared.messages]
-        updated["context_manifest"] = list(prepared.manifest)
-        updated["context_estimated_tokens"] = prepared.estimated_input_tokens
-        updated["context_effective_limit"] = prepared.effective_input_limit
-        await context.context_snapshot_recorder(prepared.manifest)
-        await context.event_projector.project_context(
-            source_count=len(prepared.manifest),
-            estimated_tokens=prepared.estimated_input_tokens,
-            compressed=True,
-        )
+        await fit_input(updated, context, prepared=result.prepared, compressed=True)
         return updated
     error_code = result.error_code or "compression_unavailable"
     if (
@@ -151,6 +147,8 @@ async def compress_context(
         )
     ):
         updated["termination_reason"] = "context_unrecoverable"
+        return updated
+    if error_code == "nothing_to_compact" and not result.attempted:
         return updated
     await context.event_projector.project_warning(
         code=error_code,
@@ -165,14 +163,11 @@ async def call_model(
 ) -> AgentState:
     context = _context(runtime)
     updated = _copy(state)
-    if updated["next_tool_index"] >= len(updated["pending_tool_calls"]):
-        updated["pending_tool_calls"] = []
-        updated["next_tool_index"] = 0
     exhaustion = loop_exhaustion(updated, context.budget)
     decision = model_call_decision(
         updated,
         context.budget,
-        tools_requested=bool(context.tool_catalog()),
+        tools_requested=True,
     )
     if exhaustion is not None and updated["model_calls"] < context.budget.model_calls:
         decision = BudgetDecision(
@@ -181,26 +176,20 @@ async def call_model(
             reserved_final=True,
         )
     if not decision.allowed:
+        updated["pending_tool_calls"] = []
+        updated["next_tool_index"] = 0
         updated["termination_reason"] = (
             decision.termination_reason or exhaustion or "budget_exhausted"
         )
         return updated
     if decision.reserved_final:
         updated["termination_reason"] = exhaustion or "budget_final_response"
-    tools = (
-        tuple(
-            ToolDefinition(
-                name=spec.name,
-                description=spec.description,
-                input_schema=spec.input_schema,
-            )
-            for spec in context.tool_catalog()
-        )
-        if decision.tools_enabled
-        else ()
-    )
+    tools = available_tools(updated, context) if decision.tools_enabled else ()
+    messages = await checked_messages(updated, context, tools)
+    if messages is None:
+        return updated
     request = ModelRequest(
-        messages=_MESSAGES.validate_python(updated["messages"]),
+        messages=messages,
         tools=tools,
         tool_choice=ToolChoice(
             mode=(ToolChoiceMode.AUTO if tools else ToolChoiceMode.NONE)
@@ -214,11 +203,12 @@ async def call_model(
     )
     started = context.monotonic()
     updated = charge_model_attempt(updated, provider_retries=0)
-    completed: list[ModelTurn] = []
+    completed: ModelTurn | None = None
     failure: TurnFailed | None = None
-    visible_text: list[str] = []
+    visible = False
+    updated["final_answer"] = None
     observed_retries = 0
-    retry_blocked: str | None = None
+    stream_failure: str | None = None
     try:
         async for event in context.gateway.stream(
             SelectedModel(
@@ -227,56 +217,72 @@ async def call_model(
             ),
             request,
         ):
+            if completed is not None or failure is not None:
+                stream_failure = "model_provider_protocol"
+                break
             if isinstance(event, ProviderRetrying):
                 if updated["model_calls"] >= context.budget.model_calls:
-                    retry_blocked = "model_budget_exhausted"
+                    stream_failure = "model_budget_exhausted"
                     break
                 if updated["provider_retries"] >= context.budget.provider_retries:
-                    retry_blocked = "provider_retry_budget_exhausted"
+                    stream_failure = "provider_retry_budget_exhausted"
                     break
                 updated = charge_provider_retry(updated)
                 observed_retries += 1
             await context.event_projector.project_gateway(event)
-            if isinstance(event, TextDelta):
-                visible_text.append(event.text)
-            elif isinstance(event, TurnCompleted):
-                completed.append(event.turn)
+            if isinstance(event, TurnCompleted):
+                completed = event.turn
             elif isinstance(event, TurnFailed):
                 failure = event
+            elif not isinstance(event, ProviderRetrying):
+                visible = True
     except ModelProviderError as error:
         failure = TurnFailed(error=error.info)
     ended = context.monotonic()
     updated = add_active_segment(updated, started_at=started, ended_at=ended)
-    if retry_blocked is not None:
-        updated["final_answer"] = "".join(visible_text) or updated["final_answer"]
-        updated["termination_reason"] = retry_blocked
+    if (
+        stream_failure is None
+        and failure is not None
+        and failure.error.code.value == "context_length"
+        and not visible
+    ):
+        # Compression and recovery must verify the last batch against its results.
+        updated["compression_requested"] = True
+        updated["compression_reason"] = "context_length"
+        updated["termination_reason"] = None
+        return updated
+    updated["pending_tool_calls"] = []
+    updated["next_tool_index"] = 0
+    if stream_failure is not None:
+        updated["termination_reason"] = stream_failure
         return updated
     if failure is not None:
-        if failure.error.code.value == "context_length":
-            updated["compression_requested"] = True
-            updated["compression_reason"] = "context_length"
-            updated["termination_reason"] = None
-            return updated
-        updated["final_answer"] = "".join(visible_text) or updated["final_answer"]
         updated["termination_reason"] = f"model_{failure.error.code.value}"
         return updated
-    if len(completed) != 1:
-        updated["final_answer"] = "".join(visible_text) or updated["final_answer"]
+    if completed is None:
         updated["termination_reason"] = "model_provider_protocol"
         return updated
-    turn = completed[0]
+    turn = completed
     if turn.usage.provider_retries != observed_retries:
-        updated["final_answer"] = "".join(visible_text) or updated["final_answer"]
         updated["termination_reason"] = "model_provider_protocol"
         return updated
     if not _tool_calls_are_dispatchable_and_fresh(
         turn.assistant.tool_calls,
         updated["tool_results"],
     ):
-        updated["final_answer"] = "".join(visible_text) or updated["final_answer"]
         updated["termination_reason"] = "model_provider_protocol"
         return updated
     updated["usage"] = _merge_usage(updated["usage"], turn.usage)
+    if turn.stop_reason not in {StopReason.COMPLETED, StopReason.TOOL_CALLS}:
+        updated["termination_reason"] = turn.stop_reason.value
+        return updated
+    if (
+        (turn.stop_reason == StopReason.TOOL_CALLS) != bool(turn.assistant.tool_calls)
+        or (decision.reserved_final and turn.assistant.tool_calls)
+        or (not turn.assistant.tool_calls and not turn.assistant.content.strip())
+    ):
+        updated["termination_reason"] = "model_provider_protocol"
+        return updated
     updated["continuation"] = (
         cast(dict[str, JsonValue], turn.continuation.model_dump(mode="json"))
         if turn.continuation is not None
@@ -287,18 +293,17 @@ async def call_model(
         (turn.assistant,)
     )
     if decision.reserved_final:
-        updated["pending_tool_calls"] = []
-        updated["next_tool_index"] = 0
-        updated["final_answer"] = turn.assistant.content or "".join(visible_text)
+        updated["final_answer"] = turn.assistant.content
         return updated
     updated["pending_tool_calls"] = [
         cast(dict[str, JsonValue], call.model_dump(mode="json"))
         for call in turn.assistant.tool_calls
     ]
-    updated["next_tool_index"] = 0
     if not turn.assistant.tool_calls:
-        updated["final_answer"] = turn.assistant.content or "".join(visible_text)
+        updated["final_answer"] = turn.assistant.content
         updated["termination_reason"] = turn.stop_reason.value
+    else:
+        await fit_input(updated, context)
     return updated
 
 
@@ -377,6 +382,15 @@ async def execute_one_tool(
         (observation,)
     )
     updated["next_tool_index"] += 1
+    total = await fit_input(updated, context)
+    if (
+        total is not None
+        and updated["next_tool_index"] == len(updated["pending_tool_calls"])
+        and updated["termination_reason"] is None
+        and crossed_threshold(updated, context, total)
+    ):
+        updated["compression_requested"] = True
+        updated["compression_reason"] = "automatic"
     return updated
 
 
@@ -386,7 +400,8 @@ async def finalize(
 ) -> AgentState:
     context = _context(runtime)
     updated = _copy(state)
-    if updated["final_answer"] and not _failed_termination(updated):
+    updated["final_answer"] = deliverable_answer(updated)
+    if updated["final_answer"] is not None:
         citations = collect_tool_citations(updated["tool_results"])
         updated["citations"] = [
             cast(dict[str, JsonValue], citation.model_dump(mode="json"))
@@ -416,6 +431,7 @@ async def finalize(
             remaining_provider_retries=max(0, remaining_retries),
             workspace_key=updated["workspace_key"],
         )
+        started = context.monotonic() if request.remaining_model_calls else None
         try:
             raw_result = await context.post_answer_finalizer.finalize(request)
             if type(raw_result) is not PostAnswerFinalizationResult:
@@ -450,6 +466,11 @@ async def finalize(
         else:
             updated["final_answer"] = result.final_answer
             if result.model_calls:
+                # Budget validation above excludes model work when no call was allowed.
+                assert started is not None
+                updated = add_active_segment(
+                    updated, started_at=started, ended_at=context.monotonic()
+                )
                 updated = charge_model_attempt(
                     updated,
                     provider_retries=result.usage.provider_retries,
@@ -474,13 +495,8 @@ async def finalize(
                 message=diagnostic.message,
             )
     if updated["termination_reason"] is None:
-        updated["termination_reason"] = "completed"
+        updated["termination_reason"] = "model_provider_protocol"
     return updated
-
-
-def _failed_termination(state: AgentState) -> bool:
-    reason = state["termination_reason"] or ""
-    return reason.startswith("model_") or reason == "context_unrecoverable"
 
 
 def _validate_finalizer_budget(
@@ -497,14 +513,16 @@ def _validate_finalizer_budget(
 def route_after_model(state: AgentState) -> str:
     if state["compression_requested"]:
         return "compress_context"
-    if state["termination_reason"] is not None and not state["pending_tool_calls"]:
+    if state["termination_reason"] is not None:
         return "finalize"
-    if state["pending_tool_calls"]:
+    if state["next_tool_index"] < len(state["pending_tool_calls"]):
         return "execute_one_tool"
     return "finalize"
 
 
 def route_after_prepare(state: AgentState) -> str:
+    if state["termination_reason"] == "context_unrecoverable":
+        return "finalize"
     return "compress_context" if state["compression_requested"] else "call_model"
 
 
@@ -513,6 +531,10 @@ def route_after_compression(state: AgentState) -> str:
 
 
 def route_after_tool(state: AgentState) -> str:
+    if state["termination_reason"] == "context_unrecoverable":
+        return "finalize"
+    if state["compression_requested"]:
+        return "compress_context"
     if state["next_tool_index"] < len(state["pending_tool_calls"]):
         return "execute_one_tool"
     return "call_model"

@@ -70,11 +70,20 @@ The table gives the normative authoring types:
 | `compatibility` | No | String, at most 500 characters |
 | `metadata` | No | Mapping whose values are JSON-compatible |
 
-The current parser still normalizes several non-tool scalar fields with
-`str()`, so a numeric description may be accepted as text. Do not rely on that
-coercion; use strings as shown. `allowed-tools` is additionally bounded,
-deduplicated, and name-validated so malformed metadata cannot inflate or
-destabilize the automatic catalog.
+Use unique string keys. Text fields and every `allowed-tools` item must be
+YAML strings. Quote values such as `"yes"`, `"on"`, `"123"` and `"null"`.
+JSON-compatible booleans and numbers remain valid inside `metadata` values.
+For example, use `description: "123"` and `metadata: {revision: 2}`.
+
+**Upgrading older packages.** Review `/skills` for `invalid_skill`. An
+ambiguous scalar or duplicate key leaves that package inactive and blocks
+a lower-priority package of the same name. The original files stay in place.
+Correct the manifest, or prepare a fixed copy and run
+`awesome skills install <fixed-directory> --replace` for an installed User
+package. Restart Core, then check the effective catalog. New installs and
+replacements validate the manifest before publishing any files. The source
+directory can have a different name. The installed directory must match
+the manifest's `name`.
 
 The file must start with `---` YAML frontmatter. The YAML parser is bounded to
 64 levels, 4,096 nodes, and 64 aliases; recursive aliases are invalid. `SKILL.md`

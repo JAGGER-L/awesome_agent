@@ -74,6 +74,10 @@ Choose a new semantic version. Do not reuse an existing Git tag or GitHub
 Release version.
 
 1. Update `VERSION` to exactly `MAJOR.MINOR.PATCH` plus one newline.
+   Run `uv sync --locked --extra memory --dev` before generating fixtures.
+   The editable Core installation reads its version from package metadata.
+   The uv cache keys include both `pyproject.toml` and `VERSION`, so a version
+   change refreshes the metadata even in an existing development environment.
 2. Synchronize TUI-owned copies:
 
    ```powershell
@@ -203,11 +207,31 @@ The verifier checks:
 - `uv pip check`, Core import, and console entry point;
 - an installed-wheel Protocol v5 lifecycle in a fresh home and workspace:
   `initialize` -> workspace trust -> `application.getState` -> `shutdown`;
-- TUI package/version/entry point;
+- the TUI entry point, version and private installation probe,
+- the candidate installer's generated Core wrapper in a path with spaces
+  and Chinese characters, using the verification wheel environment and
+  the extracted TUI to test a second handshake that denies trust,
 - Schema 8 bootstrap, the floor-7 linear `7 -> 8` Thread-lineage migration
   with data preservation and rollback evidence, incompatible-state
   classification, exclusive reset ownership, and preservation of config,
   Skills, and Memory.
+
+The installer runs the same probe after version checks and before renaming
+the installed app. The Node process receives an allowlisted environment,
+a temporary home and an empty workspace. Its private entry point resolves
+the exact staged wrapper, checks the product and Protocol versions, requires
+`trust_required`, sends `deny` for that interaction and checks the denial,
+shutdown response and zero exit status. The handshake and exit have a shared
+20-second deadline. On failure the process adapter requests tree termination.
+No credential or provider is required. Missing probe code, a broken launcher
+or a timeout blocks replacement.
+
+The verifier checks that the marked wrapper and probe functions match the
+reviewed revision before running those functions. It uses a separate wheel
+environment. The installer downloads its own private runtime.
+On each supported host also test a prepared stage
+offline, a failing and a stalled wrapper, preservation of the previous app,
+a second install and the public launcher at its final location.
 
 Verification must operate on the built wheel and extracted payload. A fallback
 to the editable checkout would prove the wrong artifact and is rejected.

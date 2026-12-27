@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Literal, NamedTuple, Self
 
 from pydantic import (
     BaseModel,
@@ -41,6 +41,12 @@ class TurnStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class RecoveryCandidate(NamedTuple):
+    thread_id: str
+    turn_id: str
+    status: TurnStatus
+
+
 class ToolActivityOrigin(StrEnum):
     AGENT = "agent"
     DIRECT = "direct"
@@ -74,6 +80,11 @@ class UsageSummary(BaseModel):
     compressions: int = Field(default=0, ge=0, le=_MAX_JSON_SAFE_INTEGER)
     web_requests: int = Field(default=0, ge=0, le=_MAX_JSON_SAFE_INTEGER)
     active_execution_seconds: float = Field(default=0.0, ge=0.0)
+
+    def with_web_reservations(self, reserved: int) -> UsageSummary:
+        if reserved <= self.web_requests:
+            return self
+        return self.model_copy(update={"web_requests": reserved})
 
     def __add__(self, other: UsageSummary) -> UsageSummary:
         return UsageSummary(

@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from awesome_agent.core.skill_names import SKILL_NAME_PATTERN
 from awesome_agent.modeling import ModelMessage
 
 
@@ -43,7 +44,7 @@ class ContextSkillIdentity(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,63}$")
+    name: str = Field(pattern=SKILL_NAME_PATTERN)
     source: Literal["bundled", "user", "workspace"]
     identity: str = Field(pattern=r"^skill-v1-sha256:[a-f0-9]{64}$")
     allowed_tools: tuple[str, ...] = Field(default=(), max_length=128)
@@ -118,6 +119,7 @@ class ContextSource(BaseModel):
     content: str = Field(max_length=1_000_000)
     role: Literal["system", "user", "assistant"] = "user"
     mandatory: bool = False
+    history_turn_id: str | None = None
     token_budget: int | None = Field(default=None, ge=1)
     covered_sequence_start: int | None = Field(default=None, ge=1)
     covered_sequence_end: int | None = Field(default=None, ge=1)
@@ -151,6 +153,8 @@ class PreparedContext(BaseModel):
     estimated_input_tokens: int = Field(ge=0)
     effective_input_limit: int = Field(gt=0)
     compression_recommended: bool
+    omitted_history_entries: int = Field(default=0, ge=0)
+    omitted_history_span: tuple[int, int] | None = None
 
 
 class ContextRequest(BaseModel):

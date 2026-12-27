@@ -14,7 +14,8 @@ describe("diff presentation", () => {
       render(
         <CommandResultView presentation={presentation} width={80} />,
       ).lastFrame() ?? "";
-    expect(frame).toContain("No workspace changes");
+    expect(frame).toContain("No recorded file changes");
+    expect(frame).not.toContain("No workspace changes");
     expect(frame).not.toContain("[object Object]");
   });
 
@@ -22,7 +23,8 @@ describe("diff presentation", () => {
     const presentation = presentCommandPayload("diff", {
       kind: "diff",
       change_set_id: "change_123",
-      content: "```diff\n--- a/a.py\n+++ b/a.py\n-old\n+new\n```",
+      content:
+        "--- a/a.py\n+++ b/a.py\n-old\n+new\n+**literal**\n+\u001b[31m# heading\n[Diff truncated]",
     });
     const frame =
       render(
@@ -34,5 +36,9 @@ describe("diff presentation", () => {
     expect(frame).toContain("+++ b/a.py");
     expect(frame).toContain("-old");
     expect(frame).toContain("+new");
+    expect(frame).toContain("+**literal**");
+    expect(frame).toContain("\\u001b[31m# heading");
+    expect(frame).toContain("[Diff truncated]");
+    expect(frame).toContain("Recorded snapshots");
   });
 });

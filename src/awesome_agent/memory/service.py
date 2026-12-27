@@ -80,6 +80,10 @@ class LocalMemoryService:
             )
         return LocalMemoryStatus(enabled=self._enabled, scopes=tuple(statuses))
 
+    def review_content(self, content: str) -> str | None:
+        """Screen review text with the same policy rechecked at commit time."""
+        return self._policy.evaluate(content).content
+
     def snapshot(self, scope: MemoryScope) -> MemoryDocument:
         return self._files[scope].snapshot()
 

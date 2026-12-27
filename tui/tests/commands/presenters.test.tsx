@@ -121,7 +121,7 @@ describe("command presenters", () => {
       presentCommandPayload("diff", { kind: "diff", content: "" }),
     ).toMatchObject({
       kind: "empty",
-      message: "No workspace changes",
+      message: "No recorded file changes in this selection",
     });
   });
 

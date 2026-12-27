@@ -1,6 +1,6 @@
 import { Box, Text } from "ink";
 
-import { terminalDisplayWidth } from "../layout/width.js";
+import { padColumns, terminalDisplayWidth } from "../layout/width.js";
 import type { Theme } from "../preferences/theme.js";
 import type { PermissionMode } from "../protocol/base.js";
 import type { WorkspaceInstructionDiagnostic } from "../protocol/product-projections.js";
@@ -93,13 +93,12 @@ function WelcomeDetails(props: WelcomeProps) {
     ["Model", props.model],
     ["Thinking", props.thinkingEnabled ? "On" : "Off"],
     ["Local memory", props.localMemoryEnabled ? "On" : "Off"],
-    ["Cloud memory", props.mem0Enabled ? "On" : "Off"],
-    ["Provider", "Mem0 Cloud"],
+    ["Cloud memory", props.mem0Enabled ? "On · Mem0 Cloud" : "Off"],
     ["Permission", permissionModeLabel(props.permissionMode)],
   ] as const;
   return values.map(([label, value]) => (
     <Text key={label}>
-      <Text color={props.theme.muted}>{label.padEnd(13)}</Text>
+      <Text color={props.theme.muted}>{padColumns(label, 13)}</Text>
       {value}
     </Text>
   ));

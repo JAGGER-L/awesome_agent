@@ -42,6 +42,8 @@ from awesome_agent.application.contracts import (
     ThreadReadQuery,
     ThreadReadResult,
     ThreadSearchQuery,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
 )
 from awesome_agent.application.middleware import ApplicationOperation
 from awesome_agent.core.events import EventEnvelope, EventType
@@ -69,6 +71,7 @@ def test_manifest_freezes_complete_protocol_inventory_and_hashes() -> None:
     )
     assert set(manifest["methods"]) == {
         "initialize",
+        "workspace.trust",
         "skill.list",
         "skill.install",
         "skill.remove",
@@ -124,6 +127,12 @@ class _FixtureFacade:
 
     async def get_state(self) -> ApplicationResult[ApplicationState]:
         return ApplicationResult[ApplicationState].model_validate(self._result)
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]:
+        del request
+        return ApplicationResult[WorkspaceTrustResult].model_validate(self._result)
 
     async def list_skills(self) -> ApplicationResult[SkillListResult]:
         return ApplicationResult[SkillListResult].model_validate(self._result)
@@ -392,6 +401,7 @@ def test_command_outcome_corpus_is_complete_and_strict() -> None:
         "thread_retry",
         "thread_renamed",
         "context",
+        "context_details",
         "compact",
         "model",
         "thinking",
@@ -422,6 +432,9 @@ def test_command_outcome_corpus_is_complete_and_strict() -> None:
         "thread_retry_operation_turn_terminal",
         "thread_retry_operation_turn_not_last",
         "thread_retry_operation_multiple_in_progress",
+        "context_details_unbounded_files",
+        "context_details_unknown_body",
+        "context_details_negative_omissions",
         "web_status_empty_diagnostic_code",
         "web_status_invalid_diagnostic_code",
         "tools_duplicate_available_name",

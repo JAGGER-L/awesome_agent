@@ -35,6 +35,7 @@ class ModelErrorInfo(BaseModel):
     retryable: bool
     provider: ProviderId
     status_code: int | None = Field(default=None, ge=100, le=599)
+    retry_after_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
     def validate_retryability(self) -> Self:
@@ -53,6 +54,7 @@ class ModelProviderError(Exception):
         *,
         provider: ProviderId,
         status_code: int | None = None,
+        retry_after_seconds: float | None = None,
     ) -> None:
         super().__init__(message)
         self.info = ModelErrorInfo(
@@ -61,6 +63,7 @@ class ModelProviderError(Exception):
             retryable=self.retryable,
             provider=provider,
             status_code=status_code,
+            retry_after_seconds=retry_after_seconds,
         )
 
 
@@ -118,4 +121,5 @@ def error_from_info(info: ModelErrorInfo) -> ModelProviderError:
         info.message,
         provider=info.provider,
         status_code=info.status_code,
+        retry_after_seconds=info.retry_after_seconds,
     )

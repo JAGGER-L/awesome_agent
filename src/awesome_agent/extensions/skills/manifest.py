@@ -10,6 +10,7 @@ from yaml.events import (
     CollectionStartEvent,
     ScalarEvent,
 )
+from yaml.nodes import MappingNode
 
 from awesome_agent.extensions.skills.models import SkillDescriptor, SkillSource
 
@@ -25,6 +26,38 @@ _ALLOWED_FIELDS = frozenset(
         "compatibility",
         "metadata",
     }
+)
+
+
+class SkillFieldError(ValueError):
+    """A manifest needs an explicit text field or an unambiguous mapping."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Check SKILL.md. Use unique string keys and quote text that YAML "
+            "treats as a number, boolean or null, including allowed-tools items."
+        )
+
+
+class _ManifestLoader(yaml.SafeLoader):
+    pass
+
+
+def _string_mapping(
+    loader: _ManifestLoader, node: MappingNode, deep: bool = False
+) -> dict[str, Any]:
+    loader.flatten_mapping(node)
+    result: dict[str, Any] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if not isinstance(key, str) or key in result:
+            raise SkillFieldError
+        result[key] = loader.construct_object(value_node, deep=deep)
+    return result
+
+
+_ManifestLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _string_mapping
 )
 
 
@@ -47,28 +80,31 @@ def parse_skill_manifest(
     unknown = metadata.keys() - _ALLOWED_FIELDS
     if unknown:
         raise ValueError(f"Unsupported Skill fields: {sorted(unknown)}")
-    name = str(metadata.get("name") or "")
+    for field in ("name", "description", "license", "compatibility"):
+        if field in metadata and not isinstance(metadata[field], str):
+            raise SkillFieldError
+    name = metadata.get("name", "")
     if expected_name is not None and name != expected_name:
         raise ValueError("Skill name must match its directory")
     allowed = metadata.get("allowed-tools", [])
     allowed_tools: tuple[str, ...]
     if isinstance(allowed, str):
         allowed_tools = (allowed,)
-    elif isinstance(allowed, list):
-        allowed_tools = tuple(str(item) for item in allowed)
+    elif isinstance(allowed, list) and all(isinstance(item, str) for item in allowed):
+        allowed_tools = tuple(allowed)
     else:
-        raise ValueError("allowed-tools must be a string or list")
+        raise SkillFieldError
     raw_metadata = metadata.get("metadata", {})
     if not isinstance(raw_metadata, dict):
         raise ValueError("metadata must be a mapping")
     return SkillDescriptor(
         name=name,
-        description=str(metadata.get("description") or ""),
+        description=metadata.get("description", ""),
         source=source,
         root=root_path,
-        license=_optional_string(metadata.get("license")),
-        compatibility=_optional_string(metadata.get("compatibility")),
-        metadata={str(key): value for key, value in raw_metadata.items()},
+        license=metadata.get("license"),
+        compatibility=metadata.get("compatibility"),
+        metadata=raw_metadata,
         allowed_tools=allowed_tools,
     )
 
@@ -82,13 +118,13 @@ def _frontmatter(text: str) -> dict[str, Any]:
     source = parts[1]
     try:
         _validate_yaml_events(source)
-        parsed = yaml.safe_load(source)
+        parsed = yaml.load(source, Loader=_ManifestLoader)
         _validate_yaml_value(parsed)
     except (RecursionError, yaml.YAMLError) as error:
         raise ValueError("Skill frontmatter is not bounded valid YAML") from error
     if not isinstance(parsed, dict):
         raise ValueError("Skill frontmatter must be a mapping")
-    return {str(key): value for key, value in parsed.items()}
+    return parsed
 
 
 def _validate_yaml_events(source: str) -> None:
@@ -150,7 +186,3 @@ def _validate_yaml_value(value: object) -> None:
                 active.remove(identity)
 
     walk(value, 0)
-
-
-def _optional_string(value: object) -> str | None:
-    return None if value is None else str(value)

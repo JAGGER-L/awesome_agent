@@ -17,7 +17,10 @@ import { LocalCommandService } from "../commands/local.js";
 import { AppErrorBoundary } from "../components/AppErrorBoundary.js";
 import { FatalScreen } from "../components/FatalScreen.js";
 import { Picker } from "../components/Picker.js";
-import { StateResetPrompt } from "../components/StateResetPrompt.js";
+import {
+  StateResetPrompt,
+  stateResetDecision,
+} from "../components/StateResetPrompt.js";
 import { ThemeProvider } from "../components/theme.js";
 import { TrustPrompt } from "../components/TrustPrompt.js";
 import { UI_PREFERENCES_CURRENT } from "../contract-versions.js";
@@ -64,6 +67,7 @@ import {
   type HeadlessRunIntent,
   type LaunchIntent,
   type SkillCommandIntent,
+  type TrustCommandIntent,
 } from "./args.js";
 import {
   runHeadless,
@@ -82,6 +86,7 @@ import {
   type SkillCommandExitCode,
   type SkillCommandIo,
 } from "./skills.js";
+import { runTrustCommand } from "./trust.js";
 import { StartupSessionController } from "./startup-session-controller.js";
 
 export type CliRenderOutcome =
@@ -148,7 +153,11 @@ export interface CliDependencies {
 export async function runCli(
   dependencies: CliDependencies = productionDependencies(),
 ): Promise<0 | 1 | 2 | 3 | 130> {
-  let intent: LaunchIntent | HeadlessRunIntent | SkillCommandIntent;
+  let intent:
+    | LaunchIntent
+    | HeadlessRunIntent
+    | SkillCommandIntent
+    | TrustCommandIntent;
   try {
     const parsed = parseCliIntent(dependencies.argv);
     if (parsed.kind === "version") {
@@ -161,7 +170,11 @@ export async function runCli(
     }
     intent = parsed;
     assertSupportedNode(dependencies.nodeVersion);
-    if (intent.kind !== "run" && intent.kind !== "skills") {
+    if (
+      intent.kind !== "run" &&
+      intent.kind !== "skills" &&
+      intent.kind !== "trust"
+    ) {
       assertInteractiveTerminal(
         dependencies.stdinIsTTY,
         dependencies.stdoutIsTTY,
@@ -254,33 +267,47 @@ export async function runCli(
     return exitCode;
   }
 
-  if (intent.kind === "skills") {
+  if (intent.kind === "skills" || intent.kind === "trust") {
     const stdout: string[] = [];
     const stderr: string[] = [];
     let exitCode: SkillCommandExitCode;
     try {
-      exitCode = await (dependencies.runSkillApplication ?? runSkillCommand)(
-        surface,
-        intent,
-        {
-          writeStdout: (value) => stdout.push(value),
-          writeStderr: (value) => stderr.push(value),
-        },
-      );
+      const io = {
+        writeStdout: (value: string) => stdout.push(value),
+        writeStderr: (value: string) => stderr.push(value),
+      };
+      exitCode =
+        intent.kind === "trust"
+          ? await runTrustCommand(surface, intent, io)
+          : await (dependencies.runSkillApplication ?? runSkillCommand)(
+              surface,
+              intent,
+              io,
+            );
     } catch {
-      stderr.push("The Skill command failed unexpectedly.\n");
+      stderr.push(
+        intent.kind === "trust"
+          ? "Trust management failed. Run awesome trust status again.\n"
+          : "The Skill command failed unexpectedly.\n",
+      );
       exitCode = 1;
     }
     let closed = false;
     try {
       closed = await (
-        dependencies.closeSkillApplication ?? closeHeadlessSurface
+        (intent.kind === "trust"
+          ? dependencies.closeHeadlessApplication
+          : dependencies.closeSkillApplication) ?? closeHeadlessSurface
       )(surface);
     } catch {
       // Report the bounded public shutdown diagnostic below.
     }
     if (!closed) {
-      if (exitCode === 0 && intent.action !== "list") {
+      if (
+        exitCode === 0 &&
+        intent.action !== "list" &&
+        intent.action !== "status"
+      ) {
         for (const value of stdout) stderr.push(value);
       }
       stderr.push("Awesome Core did not shut down cleanly.\n");
@@ -799,7 +826,7 @@ function RunningCliApplication({
         mode.kind === "state_reset" &&
         startup.kind === "state_reset_required"
       ) {
-        submitStartupStateReset(mode.selected === 0 ? "reset_state" : "deny");
+        submitStartupStateReset(stateResetDecision(mode.selected));
         return;
       }
       if (

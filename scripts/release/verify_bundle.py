@@ -183,6 +183,8 @@ def find_payload(archive: ZipFile, expected_version: str) -> str:
         f"core/awesome_agent-{expected_version}-py3-none-any.whl",
         "core/requirements.lock",
         "tui/LICENSE",
+        "tui/dist/cli/index.js",
+        "tui/dist/cli/install-probe.js",
         "tui/package-lock.json",
         "tui/package.json",
     }
@@ -814,6 +816,98 @@ def _verify_tui(tui: Path, expected_version: str) -> None:
         raise BundleVerificationError("TUI version check failed")
 
 
+def _installer_probe_source(installer: Path) -> str:
+    try:
+        source = installer.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise BundleVerificationError("installer probe is missing") from error
+    start = "# BEGIN STAGED CORE CHECK\n"
+    end = "# END STAGED CORE CHECK\n"
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise BundleVerificationError("installer probe is missing")
+    definitions, marker, _ = source.partition(start)[2].partition(end)
+    if not marker or not definitions.strip():
+        raise BundleVerificationError("installer probe is malformed")
+
+    return definitions
+
+
+def _verify_installer_wrapper(payload: Path, release: Path) -> None:
+    """Run the candidate's wrapper and preflight on the isolated wheel and TUI."""
+    windows = sys.platform == "win32"
+    installer = release / ("install.ps1" if windows else "install.sh")
+    definitions = _installer_probe_source(installer)
+    reviewed = Path(__file__).resolve().parents[2] / installer.name
+    if definitions != _installer_probe_source(reviewed):
+        raise BundleVerificationError("installer probe differs from reviewed source")
+
+    # Only execute the staged check, never the downloader or the install
+    # transaction. The wheel was installed into this private verification venv.
+    scripts = "Scripts" if windows else "bin"
+    (payload / "core" / ".venv" / scripts).mkdir(parents=True)
+    variables = {
+        name: os.environ[name]
+        for name in ("SystemRoot", "ComSpec", "PATHEXT", "PATH", "WINDIR")
+        if name in os.environ
+    }
+    variables.update(
+        HOME=str(payload.parent),
+        USERPROFILE=str(payload.parent),
+        TEMP=str(payload.parent),
+        TMP=str(payload.parent),
+        TMPDIR=str(payload.parent),
+        VERIFY_APP=str(payload),
+        VERIFY_STAGE=str(payload.parent),
+        VERIFY_NODE=resolve_executable("node"),
+    )
+    if windows:
+        shell = shutil.which("pwsh") or resolve_executable("powershell")
+        command = [
+            shell,
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$ErrorActionPreference = 'Stop'\n"
+            + definitions
+            + r"""
+$bin = Join-Path $env:VERIFY_APP "core\.venv\Scripts"
+$python = "core\.verification-environment\Scripts\python.exe"
+New-StagedCoreWrapper -CoreBin $bin -PythonRelative $python
+$stage = $env:VERIFY_STAGE
+Assert-StagedCore -Stage $stage -Node $env:VERIFY_NODE -StagedApp $env:VERIFY_APP
+Write-Output "verified"
+""",
+        ]
+    else:
+        command = [
+            resolve_executable("sh"),
+            "-eu",
+            "-c",
+            definitions
+            + """
+python="core/.verification-environment/bin/python"
+write_core_wrapper "$VERIFY_APP/core/.venv/bin" "$python"
+probe_staged_core "$VERIFY_STAGE" "$VERIFY_NODE" "$VERIFY_APP"
+echo verified
+""",
+        ]
+    try:
+        result = subprocess.run(
+            command,
+            cwd=payload,
+            env=variables,
+            timeout=45,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise BundleVerificationError("installer Core check failed") from None
+    if result.returncode != 0 or result.stdout.strip() != b"verified":
+        raise BundleVerificationError("installer Core check failed")
+
+
 def verify_release_bundle(
     bundle: Path,
     expected_version: str,
@@ -821,7 +915,7 @@ def verify_release_bundle(
     verify_release_assets(bundle.parent, expected_version)
     if not bundle.is_file():
         raise BundleVerificationError("bundle is missing")
-    with TemporaryDirectory(prefix="awesome-release-verify-") as temporary:
+    with TemporaryDirectory(prefix="awesome 验证-") as temporary:
         root = Path(temporary)
         try:
             with ZipFile(bundle) as archive:
@@ -905,6 +999,7 @@ def verify_release_bundle(
             compatibility,
         )
         _verify_tui(payload / "tui", expected_version)
+        _verify_installer_wrapper(payload, bundle.parent)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -109,7 +109,7 @@ download pinned bootstrap tools and release files
              verify SHA-256 checksums
                      |
                      v
- install private Python 3.12 + Node.js 22 runtimes
+ install private Python 3.12 + Node.js 22.23.1 runtimes
                      |
                      v
        install locked Core and TUI dependencies
@@ -118,8 +118,16 @@ download pinned bootstrap tools and release files
        verify Core, Node, and public CLI versions
                      |
                      v
+          start the staged Core, deny trust, exit
+                     |
+                     v
           replace the installed application
 ```
+
+Before replacing the app, the installer runs the generated Core launcher in
+an empty workspace with a temporary home. The check declines trust, verifies
+the shutdown response and waits for a clean exit. It does not require an API
+key or contact a model. It leaves your real workspace and settings alone.
 
 This design keeps product dependencies separate from system Python and Node.js
 and avoids exposing a half-built application when validation fails. It does
@@ -270,6 +278,14 @@ Do not bypass checksum validation. Retry after confirming network access and
 the system clock. Persistent failures may indicate a proxy rewriting downloads
 or an incomplete release; capture the exact installer error and consult
 [Troubleshooting](../user-guide/troubleshooting.md).
+
+### The staged Core handshake fails
+
+The new application has not replaced the installed copy. Close any running
+sessions. Check that the install directory allows execution and has space
+for staging, then retry with the installer from the same release. If the
+problem persists, report the operating system, version and installer error.
+Keep your data directory intact.
 
 ### Another installer is running
 

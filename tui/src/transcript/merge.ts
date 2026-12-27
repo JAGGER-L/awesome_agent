@@ -38,6 +38,25 @@ export function mergeTranscriptBlocks(
   return merged;
 }
 
+/** Replace the evidence of refreshed owners while retaining unrelated local history. */
+export function refreshTranscriptBlocks(
+  previous: readonly TranscriptBlock[],
+  refreshed: readonly TranscriptBlock[],
+  notices: readonly TranscriptBlock[] = [],
+): readonly TranscriptBlock[] {
+  const owners = new Set(
+    refreshed
+      .map((block) => block.owner)
+      .filter((owner) => owner !== undefined),
+  );
+  const keys = new Set(refreshed.map((block) => block.key));
+  const retained = previous.filter(
+    (block) =>
+      !(block.owner && owners.has(block.owner)) && !keys.has(block.key),
+  );
+  return mergeTranscriptBlocks(retained, notices, refreshed);
+}
+
 function sameJsonValue(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) || Array.isArray(right)) {

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -17,6 +16,7 @@ from awesome_agent.conversation.materialization import (
 )
 from awesome_agent.conversation.models import (
     AssistantEntryMetadata,
+    RecoveryCandidate,
     Thread,
     ThreadEntry,
     ThreadEntryKind,
@@ -42,6 +42,7 @@ from awesome_agent.conversation.titles import (
     visible_graphemes,
 )
 from awesome_agent.core.citations import Citation
+from awesome_agent.core.skill_names import is_skill_name
 
 
 class ConversationService:
@@ -85,6 +86,16 @@ class ConversationService:
 
     async def list_threads(self, workspace_key: str) -> tuple[Thread, ...]:
         return tuple(await self._store.list_threads(workspace_key))
+
+    async def recovery_candidates(
+        self, workspace_key: str, *, checkpoint_ids: frozenset[str] | None
+    ) -> tuple[RecoveryCandidate, ...]:
+        """Always include unfinished Turns. None means the inventory was incomplete."""
+        return tuple(
+            await self._store.recovery_candidates(
+                workspace_key, checkpoint_ids=checkpoint_ids
+            )
+        )
 
     async def match_thread_prefix(
         self,
@@ -209,7 +220,7 @@ class ConversationService:
         return await self._store.materialize_retry(plan, preparation)
 
     async def set_skill_mode(self, thread_id: str, skill_mode: str) -> Thread:
-        if re.fullmatch(r"(?:auto|off|[a-z][a-z0-9-]{0,63})", skill_mode) is None:
+        if not is_skill_name(skill_mode):
             raise ValueError("Skill mode is invalid.")
         return await self._store.set_thread_skill_mode(
             thread_id,
@@ -333,6 +344,7 @@ class ConversationService:
                 return current
             raise ConversationConflict("Completed Turn finalization differs.")
         require_turn_transition(current.status, TurnStatus.COMPLETED)
+        usage = usage.with_web_reservations(current.usage.web_requests)
         now = self._clock()
         assistant = ThreadEntry(
             id=self._id_factory("entry"),
@@ -358,6 +370,17 @@ class ConversationService:
         )
         completed = Turn.model_validate(completed.model_dump())
         return await self._store.complete_turn(assistant, completed)
+
+    async def reserve_web_request(
+        self, turn_id: str, *, thread_id: str, workspace_key: str, count: int
+    ) -> bool:
+        return await self._store.reserve_web_request(
+            turn_id,
+            thread_id=thread_id,
+            workspace_key=workspace_key,
+            count=count,
+            updated_at=self._clock(),
+        )
 
     async def store_context_manifest(
         self,
@@ -435,6 +458,9 @@ class ConversationService:
                 return current
             raise ConversationConflict("Failed Turn finalization differs.")
         require_turn_transition(current.status, TurnStatus.FAILED)
+        observed_usage = observed_usage.with_web_reservations(
+            current.usage.web_requests
+        )
         now = self._clock()
         failed = current.model_copy(
             update={
@@ -467,6 +493,9 @@ class ConversationService:
                 return current
             raise ConversationConflict("Cancelled Turn finalization differs.")
         require_turn_transition(current.status, TurnStatus.CANCELLED)
+        observed_usage = observed_usage.with_web_reservations(
+            current.usage.web_requests
+        )
         now = self._clock()
         cancelled = current.model_copy(
             update={

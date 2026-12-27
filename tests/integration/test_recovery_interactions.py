@@ -3,36 +3,81 @@ from __future__ import annotations
 import asyncio
 import copy
 import hashlib
+import json
+import sqlite3
+import stat
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import empty_checkpoint
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.runtime import Runtime
 
-from awesome_agent.agent import AgentState, new_agent_state
+from awesome_agent.agent import AgentRuntimeContext, AgentState, new_agent_state
+from awesome_agent.agent.nodes import execute_one_tool
 from awesome_agent.application import composition
+from awesome_agent.application.change_scope import ChangeScope
+from awesome_agent.application.command_results import (
+    DiffCommandPayload,
+    StatusCommandPayload,
+)
+from awesome_agent.application.commands import CommandIntent, CommandName
+from awesome_agent.application.contracts import ProductErrorCode, ThreadReadQuery
 from awesome_agent.application.facade import LocalApplication
-from awesome_agent.config import TurnConfig
+from awesome_agent.config import BudgetConfig, TurnConfig, UserConfigWriter
 from awesome_agent.context import calculate_context_budget, estimate_messages
-from awesome_agent.conversation import Turn, TurnStatus
+from awesome_agent.conversation import ConversationService, Turn, TurnStatus
+from awesome_agent.core.changes import ChangeJournal, FileChangeKind, FileNodeType
+from awesome_agent.core.changes.ports import PendingMutation
 from awesome_agent.core.events import (
     CollectingEventSink,
     EventType,
     InteractionRequiredPayload,
     InteractionResolvedPayload,
+    WarningPayload,
 )
+from awesome_agent.core.tools import (
+    ToolActivityDraft,
+    ToolErrorCode,
+    ToolExecutionOrigin,
+    ToolRequest,
+    ToolResult,
+    ToolStatus,
+)
+from awesome_agent.core.tools.permissions import ToolApprovalDecision
 from awesome_agent.core.workspace import WorkspaceTrustService, resolve_workspace
+from awesome_agent.memory import LocalMemoryService, MemoryScope
 from awesome_agent.modeling import (
     AssistantMessage,
     SystemMessage,
     ToolCall,
+    ToolResultMessage,
     UserMessage,
 )
+from awesome_agent.paths import AwesomePaths
 from awesome_agent.protocol.jsonrpc import JsonRpcDispatcher
 from awesome_agent.storage import ApplicationSQLite
+from awesome_agent.storage.changes import FileChangeBlobStore, SQLiteChangeSetStore
+from awesome_agent.storage.checkpoints import (
+    LangGraphCheckpointStore,
+    sqlite_checkpoint_saver,
+)
+from awesome_agent.storage.conversations import SQLiteConversationRepositories
 from awesome_agent.storage.trust import SQLiteWorkspaceTrustStore
 from awesome_agent.version import PRODUCT_VERSION
+from awesome_agent.web import (
+    WebFetchRequest,
+    WebFetchResponse,
+    WebSearchRequest,
+    WebSearchResponse,
+)
 
 
 class CompletingRecoveryGraph:
@@ -284,6 +329,7 @@ async def _store_checkpoint(
     *,
     name: str,
     tool_name: str | None = None,
+    arguments_json: str = "{}",
 ) -> tuple[Turn, AgentState]:
     thread = await backend._conversation.create_thread(
         backend._workspace.key,
@@ -312,7 +358,7 @@ async def _store_checkpoint(
         call = ToolCall(
             call_id=f"call_{name}",
             name=tool_name,
-            arguments_json="{}",
+            arguments_json=arguments_json,
         )
         assistant = AssistantMessage(tool_calls=(call,))
         state["pending_tool_calls"] = [call.model_dump(mode="json")]
@@ -329,10 +375,240 @@ async def _store_checkpoint(
     return turn, state
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mode", ["empty", "residue", "pages", "overflow", "unreadable"]
+)
+async def test_activation_limits_checkpoint_probes_without_skipping_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    home, workspace, _, _ = await _seed_recovery_application(tmp_path, tool_names=())
+    database = ApplicationSQLite(home / "state" / "application.db")
+    await database.initialize()
+    try:
+        conversation = ConversationService(
+            store=SQLiteConversationRepositories(database)
+        )
+        key = resolve_workspace(workspace).key
+        own = await conversation.create_thread(key)
+        other = await conversation.create_thread("other_workspace")
+        config = TurnConfig(
+            provider="deepseek",
+            model="deepseek/deepseek-v4-flash",
+            budgets=BudgetConfig(),
+        )
+        terminal = []
+        for i in range(12):
+            turn = await conversation.begin_turn(
+                own.id, "question", config, client_message_id=f"client_q{i}"
+            )
+            await conversation.fail_turn(turn.id, "test_failure")
+            terminal.append(turn.id)
+        foreign = await conversation.begin_turn(
+            other.id, "question", config, client_message_id="client_other"
+        )
+        await conversation.fail_turn(foreign.id, "test_failure")
+    finally:
+        await database.aclose()
+    if mode != "empty":
+        async with sqlite_checkpoint_saver(home / "state" / "checkpoints.db") as saver:
+            for turn_id in [
+                terminal[0],
+                foreign.id,
+                *([terminal[-1]] * {"pages": 24, "overflow": 140}.get(mode, 1)),
+            ]:
+                await saver.aput(
+                    {"configurable": {"thread_id": turn_id, "checkpoint_ns": ""}},
+                    empty_checkpoint(),
+                    {},
+                    {},
+                )
+
+    events: list[str] = []
+    probed: list[str] = []
+    reads: list[str] = []
+    original_reconcile = ChangeScope.reconcile
+    original_exists = LangGraphCheckpointStore.exists
+    original_read = ConversationService.read_thread
+    original_list = AsyncSqliteSaver.alist
+
+    async def journal(scope: ChangeScope) -> None:
+        await original_reconcile(scope)
+        events.append("journal")
+
+    async def scan(
+        saver: AsyncSqliteSaver, *args: Any, **kw: Any
+    ) -> AsyncIterator[Any]:
+        events.append("inventory")
+        assert 0 < kw["limit"] < 24
+        if mode == "unreadable":
+            raise ValueError("unreadable metadata")
+        async for item in original_list(saver, *args, **kw):
+            yield item
+
+    async def exists(store: LangGraphCheckpointStore, turn_id: str) -> bool:
+        probed.append(turn_id)
+        return await original_exists(store, turn_id)
+
+    async def read(service: ConversationService, thread_id: str) -> Any:
+        reads.append(thread_id)
+        return await original_read(service, thread_id)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ChangeScope, "reconcile", journal)
+        scoped.setattr(AsyncSqliteSaver, "alist", scan)
+        scoped.setattr(LangGraphCheckpointStore, "exists", exists)
+        scoped.setattr(ConversationService, "read_thread", read)
+        app, backend, _ = await _restart_with_graph(
+            home, workspace, CompletingRecoveryGraph({}), CollectingEventSink(), scoped
+        )
+        try:
+            assert events[:2] == ["journal", "inventory"]
+            assert events.count("journal") == 1
+            if mode in {"pages", "overflow"}:
+                assert 1 < events.count("inventory") <= 16
+            else:
+                assert events.count("inventory") == 1
+            assert not reads
+            if mode == "empty":
+                assert not probed
+            else:
+                assert foreign.id not in probed
+                if mode in {"residue", "pages"}:
+                    assert probed == [terminal[0], terminal[-1]]
+                else:
+                    assert probed == terminal
+                store = backend._checkpoints
+                assert store is not None
+                assert not await original_exists(store, terminal[0])
+                assert not await original_exists(store, terminal[-1])
+                assert await original_exists(store, foreign.id)
+        finally:
+            await app.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_local_checkpoint_read_failure_is_retained_and_does_not_hide_next_turn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home, workspace, [healthy, bad], states = await _seed_recovery_application(
+        tmp_path, tool_names=(None, "write_file")
+    )
+    graph = CompletingRecoveryGraph(states)
+    original = AsyncSqliteSaver.aget_tuple
+    delete = AsyncSqliteSaver.adelete_thread
+    attempts: list[str] = []
+
+    async def read_one(saver: AsyncSqliteSaver, config: RunnableConfig) -> Any:
+        if config.get("configurable", {}).get("thread_id") == bad.id:
+            raise ValueError("private-decode-detail")
+        return await original(saver, config)
+
+    async def delete_one(saver: AsyncSqliteSaver, thread_id: str) -> None:
+        attempts.append(thread_id)
+        if thread_id == bad.id:
+            raise RuntimeError("private-delete-detail")
+        await delete(saver, thread_id)
+
+    monkeypatch.setattr(AsyncSqliteSaver, "aget_tuple", read_one)
+    monkeypatch.setattr(AsyncSqliteSaver, "adelete_thread", delete_one)
+    for phase in ("unreadable", "terminal", "delete_failed", "cleaned", "settled"):
+        if phase == "delete_failed":
+            monkeypatch.setattr(AsyncSqliteSaver, "aget_tuple", original)
+        if phase == "cleaned":
+            monkeypatch.setattr(AsyncSqliteSaver, "adelete_thread", delete)
+        sink = CollectingEventSink()
+        application, backend, _ = await _restart_with_graph(
+            home, workspace, graph, sink, monkeypatch
+        )
+        try:
+            [required] = _recovery_events(sink)
+            assert required.turn_id == healthy.id
+            [record] = (await backend._conversation.read_thread(bad.thread_id)).turns
+            assert record.status is TurnStatus.FAILED
+            assert record.error_code == "checkpoint_corrupt"
+            assert record.assistant_entry_id is None
+            saver = cast(AsyncSqliteSaver, backend._saver)
+            raw = await original(
+                saver, {"configurable": {"thread_id": bad.id, "checkpoint_ns": ""}}
+            )
+            retained = phase not in {"cleaned", "settled"}
+            assert (raw is not None) is retained
+            warnings = [
+                e.payload
+                for e in sink.events
+                if isinstance(e.payload, WarningPayload)
+                and e.payload.code == "checkpoint_cleanup_pending"
+            ]
+            assert bool(warnings) is retained
+            assert "private-" not in repr(sink.events)
+            assert not graph.calls
+        finally:
+            await application.shutdown()
+    assert attempts == [bad.id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        sqlite3.OperationalError("locked"),
+        OSError("unavailable"),
+        ValueError("no connection"),
+    ],
+)
+async def test_unavailable_checkpoint_store_blocks_activation_without_losing_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("write_file",)
+    )
+    graph = CompletingRecoveryGraph(states)
+    sink = CollectingEventSink()
+    monkeypatch.setattr(composition, "compile_agent_graph", lambda saver: graph)
+    application = await composition.compose_local_application(
+        home=home,
+        workspace=workspace,
+        event_sink=sink,
+        environ={"DEEPSEEK_API_KEY": "test-key"},
+        gateway_factory=lambda provider, model: cast(Any, object()),
+    )
+    backend = cast(composition._LocalApplicationBackend, application._backend)
+
+    async def unavailable(*args: object, **kwargs: object) -> Any:
+        raise failure
+
+    try:
+        with monkeypatch.context() as scoped:
+            scoped.setattr(AsyncSqliteSaver, "aget_tuple", unavailable)
+            reply = await application.initialize()
+            assert not reply.ok and reply.error is not None
+            assert (
+                reply.error.code.value == "state_unavailable" and reply.error.retryable
+            )
+            assert "checkpoint" in reply.error.message.lower()
+            assert backend._runtime is None
+            assert not _recovery_events(sink)
+        assert (await application.initialize()).ok
+        [required] = _recovery_events(sink)
+        assert required.turn_id == turn.id
+        [record] = (await backend._conversation.read_thread(turn.thread_id)).turns
+        assert record.status is TurnStatus.IN_PROGRESS
+        assert backend._checkpoints is not None
+        assert await backend._checkpoints.exists(turn.id)
+        assert not graph.calls
+    finally:
+        await application.shutdown()
+
+
 async def _seed_recovery_application(
     tmp_path: Path,
     *,
     tool_names: tuple[str | None, ...],
+    arguments_json: str = "{}",
 ) -> tuple[Path, Path, list[Turn], dict[str, AgentState]]:
     home = tmp_path / "home"
     workspace = tmp_path / "workspace"
@@ -360,6 +636,7 @@ async def _seed_recovery_application(
         turn, state = await _store_checkpoint(
             backend,
             name=f"recovery_{index}",
+            arguments_json=arguments_json,
             tool_name=tool_name,
         )
         turns.append(turn)
@@ -368,19 +645,690 @@ async def _seed_recovery_application(
     return home, workspace, turns, states
 
 
+class ApprovalQueueSink(CollectingEventSink):
+    def __init__(self) -> None:
+        super().__init__()
+        self.approvals: asyncio.Queue[str] = asyncio.Queue()
+
+    async def emit(self, event: Any) -> None:
+        await super().emit(event)
+        if (
+            isinstance(event.payload, InteractionRequiredPayload)
+            and event.payload.interaction_kind == "tool_approval"
+        ):
+            self.approvals.put_nowait(event.payload.interaction_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["approved", "applied", "cancel"])
+async def test_memory_recovery_requires_new_approval_or_rejects_a_stale_write(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    phase: str,
+) -> None:
+    paths = AwesomePaths.from_home(tmp_path / "home")
+    UserConfigWriter(paths.config_file).update(
+        lambda current: current.model_copy(
+            update={
+                "memory": current.memory.model_copy(update={"local_file_memory": True})
+            }
+        )
+    )
+    content = "Prefer short feedback."
+    payload = json.dumps(
+        {
+            "scope": "user",
+            "content": content,
+            "expected_hash": hashlib.sha256(b"").hexdigest(),
+        }
+    )
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("memory_add",), arguments_json=payload
+    )
+    service = LocalMemoryService(
+        paths=paths, workspace_key=resolve_workspace(workspace).key, enabled=True
+    )
+    if phase == "applied":
+        # The file made it to disk before the corresponding tool response.
+        service.add(
+            MemoryScope.USER,
+            content,
+            expected_hash=service.snapshot(MemoryScope.USER).content_hash,
+        )
+    results: list[ToolResult] = []
+
+    class ReviewGraph(CompletingRecoveryGraph):
+        async def ainvoke(
+            self, state: AgentState | None, config: dict[str, Any], *, context: object
+        ) -> AgentState:
+            step = await execute_one_tool(
+                self._states[turn.id],
+                Runtime(context=cast(AgentRuntimeContext, context)),
+            )
+            results.append(ToolResult.model_validate(step["tool_results"][-1]))
+            return await super().ainvoke(state, config, context=context)
+
+    graph = ReviewGraph(states)
+    sink = ApprovalQueueSink()
+    application, backend, _ = await _restart_with_graph(
+        home, workspace, graph, sink, monkeypatch
+    )
+    try:
+        [recovery] = _recovery_events(sink)
+        assert recovery.payload.choices[0].decision == "abort"
+        assert (
+            await application.respond_interaction(
+                recovery.payload.interaction_id, "retry"
+            )
+        ).ok
+        assert backend._runtime is not None
+        operation = next(
+            event.operation_id
+            for event in sink.events
+            if event.event_type is EventType.OPERATION_STARTED
+        )
+        assert operation
+        if phase != "applied":
+            approval = await asyncio.wait_for(sink.approvals.get(), 5)
+            notice = next(
+                event.payload
+                for event in sink.events
+                if isinstance(event.payload, InteractionRequiredPayload)
+                and event.payload.interaction_id == approval
+            )
+            assert approval != recovery.payload.interaction_id
+            assert (
+                notice.capability == "memory.write"
+                and notice.choices[0].decision == "deny"
+            )
+            assert content in notice.target
+            assert not service.list(MemoryScope.USER)
+            if phase == "cancel":
+                assert (await application.cancel_operation(operation)).ok
+            else:
+                assert (
+                    await application.respond_interaction(approval, "allow_once")
+                ).ok
+        waiting = backend._runtime.turns.wait(operation)
+        if phase == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(waiting, 5)
+        else:
+            await asyncio.wait_for(waiting, 5)
+        assert sink.approvals.empty()
+        view = await backend._conversation.read_thread(turn.thread_id)
+        assert content not in repr(view.tool_activities)
+        if phase == "cancel":
+            late = await application.respond_interaction(approval, "allow_once")
+            assert late.ok and late.value is not None
+            assert not late.value.accepted and late.value.status == "not_found"
+            assert view.turns[0].status is TurnStatus.CANCELLED
+            assert not service.list(MemoryScope.USER)
+        else:
+            [result] = results
+            if phase == "applied":
+                assert (
+                    result.error and result.error.code is ToolErrorCode.MEMORY_CONFLICT
+                )
+            else:
+                assert result.status is ToolStatus.SUCCESS
+            assert [e.content for e in service.list(MemoryScope.USER)] == [content]
+    finally:
+        await application.shutdown()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["web_search", "web_fetch"])
+@pytest.mark.parametrize(
+    ("limit", "phase", "decision"),
+    [
+        (0, "before", "retry"),
+        (1, "before", "retry"),
+        (1, "deny", "abort"),
+        (1, "reserved", "retry"),
+        (1, "sent", "retry"),
+        (1, "returned", "retry"),
+        (1, "sent", "abort"),
+        (8, "returned", "retry"),
+        (8, "sent", "retry"),
+        (8, "reserved", "retry"),
+        (8, "before", "retry"),
+    ],
+)
+async def test_web_reservation_survives_lagging_checkpoint_and_two_restarts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    limit: int,
+    phase: str,
+    decision: str,
+) -> None:
+    home = tmp_path / "home"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    paths = AwesomePaths.from_home(home)
+    UserConfigWriter(paths.config_file).update(
+        lambda current: current.model_copy(
+            update={
+                "web": current.web.model_copy(update={"enabled": True}),
+                "budgets": current.budgets.model_copy(update={"web_requests": limit}),
+            }
+        )
+    )
+    database = ApplicationSQLite(paths.application_db)
+    await database.initialize()
+    try:
+        await WorkspaceTrustService(SQLiteWorkspaceTrustStore(database)).accept(
+            resolve_workspace(workspace)
+        )
+    finally:
+        await database.aclose()
+
+    sends: list[str] = []
+    boundary = "normal"
+
+    class FakeWeb:
+        def send(self, tool: str) -> None:
+            if boundary == "reserved":
+                raise asyncio.CancelledError
+            sends.append(tool)
+            if boundary == "sent":
+                raise asyncio.CancelledError
+
+        async def search(self, request: WebSearchRequest) -> WebSearchResponse:
+            self.send("web_search")
+            return WebSearchResponse(results=())
+
+        async def fetch(self, request: WebFetchRequest) -> WebFetchResponse:
+            self.send("web_fetch")
+            return WebFetchResponse(url=request.url, content="body")
+
+    @asynccontextmanager
+    async def web_resources(*args: object, **kwargs: object) -> AsyncIterator[FakeWeb]:
+        yield FakeWeb()
+
+    monkeypatch.setattr(composition, "managed_tavily_web_client", web_resources)
+    environ = {"TAVILY_API_KEY": "test-tavily-key", "DEEPSEEK_API_KEY": "test-key"}
+    first = await composition.compose_local_application(
+        home=home,
+        workspace=workspace,
+        event_sink=CollectingEventSink(),
+        environ=environ,
+        gateway_factory=lambda *_: cast(Any, object()),
+    )
+
+    def args(tool: str) -> dict[str, Any]:
+        return (
+            {"query": "search terms"}
+            if tool == "web_search"
+            else {"url": "https://example.com/article"}
+        )
+
+    prime = max(0, limit - 1)
+    try:
+        assert (await first.initialize()).ok
+        backend = cast(composition._LocalApplicationBackend, first._backend)
+        turn, state = await _store_checkpoint(
+            backend, name="web", tool_name=name, arguments_json=json.dumps(args(name))
+        )
+        assert turn.budgets.web_requests == limit
+        assert backend._runtime is not None
+        runtime = await backend._runtime.turns._runtime_context_factory(
+            turn, "operation_attempt", AsyncMock()
+        )
+        working = copy.deepcopy(state)
+
+        async def attempt(tool: str, call_id: str, *, allow: bool = True) -> ToolResult:
+            request = ToolRequest(call_id=call_id, tool_name=tool, arguments=args(tool))
+            context = await runtime.tool_context_factory(working, request)
+            approved = (
+                ToolApprovalDecision.ALLOW_ONCE if allow else ToolApprovalDecision.DENY
+            )
+            context = replace(
+                context, approval_resolver=AsyncMock(return_value=approved)
+            )
+            result = await runtime.executor.execute(request, context=context)
+            working["web_requests"] = context.capability_quotas.used("network.read")
+            return result
+
+        for i in range(prime):
+            prior = await attempt(
+                "web_search" if i % 2 else "web_fetch", f"call_prior_{i}"
+            )
+            assert prior.status is ToolStatus.SUCCESS
+        boundary = phase
+        if phase in {"sent", "reserved"}:
+            with pytest.raises(asyncio.CancelledError):
+                await attempt(name, "call_web")
+        elif phase == "returned":
+            assert (await attempt(name, "call_web")).status is ToolStatus.SUCCESS
+        elif phase == "deny":
+            denied = await attempt(name, "call_web", allow=False)
+            assert denied.error and denied.error.code is ToolErrorCode.PERMISSION_DENIED
+    finally:
+        await first.shutdown()
+
+    class RetryGraph(CompletingRecoveryGraph):
+        async def ainvoke(
+            self, state: AgentState | None, config: dict[str, Any], *, context: object
+        ) -> AgentState:
+            step = await execute_one_tool(
+                self._states[turn.id],
+                Runtime(context=cast(AgentRuntimeContext, context)),
+            )
+            result = ToolResult.model_validate(step["tool_results"][-1])
+            if reserved == limit:
+                assert (
+                    result.error
+                    and result.error.code is ToolErrorCode.WEB_REQUEST_BUDGET_EXHAUSTED
+                )
+            else:
+                assert result.status is ToolStatus.SUCCESS
+            final = await super().ainvoke(state, config, context=context)
+            final["web_requests"] = step["web_requests"]
+            return final
+
+    boundary = "normal"
+    graph = RetryGraph({turn.id: state})
+    initial_sends = prime + int(phase in {"sent", "returned"})
+    reserved = prime + int(phase in {"reserved", "sent", "returned"})
+
+    for index in range(2):
+        sink = ApprovalQueueSink()
+        application, backend, dispatcher = await _restart_with_graph(
+            home,
+            workspace,
+            graph,
+            sink,
+            monkeypatch,
+            environ=environ,
+        )
+        try:
+            [required] = _recovery_events(sink)
+            assert required.payload.choices[0].decision == "abort"
+            assert "Reserved units" in required.payload.prompt
+            assert len(sends) == initial_sends and graph.calls == []
+            [persisted] = (
+                await backend._conversation.read_thread(turn.thread_id)
+            ).turns
+            assert persisted.usage.web_requests == reserved
+            if index == 0:
+                continue
+            resolved = _success_value(
+                await dispatcher.dispatch(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 2,
+                        "method": "interaction.respond",
+                        "params": {
+                            "interaction_id": required.payload.interaction_id,
+                            "decision": decision,
+                        },
+                    }
+                )
+            )
+            assert resolved["accepted"]
+            if decision == "retry":
+                operation_id = next(
+                    event.operation_id
+                    for event in sink.events
+                    if event.event_type is EventType.OPERATION_STARTED
+                )
+                assert operation_id is not None and backend._runtime is not None
+                if reserved < limit:
+                    approval = await asyncio.wait_for(sink.approvals.get(), 5)
+                    assert len(sends) == initial_sends
+                    accepted = _success_value(
+                        await dispatcher.dispatch(
+                            {
+                                "jsonrpc": "2.0",
+                                "id": 3,
+                                "method": "interaction.respond",
+                                "params": {
+                                    "interaction_id": approval,
+                                    "decision": "allow_once",
+                                },
+                            }
+                        )
+                    )
+                    assert accepted["accepted"]
+                await asyncio.wait_for(backend._runtime.turns.wait(operation_id), 5)
+                assert sink.approvals.empty()
+                assert graph.calls == [turn.id]
+            [finalized] = (
+                await backend._conversation.read_thread(turn.thread_id)
+            ).turns
+            extra = int(decision == "retry" and reserved < limit)
+            assert len(sends) == initial_sends + extra <= limit
+            assert finalized.usage.web_requests == reserved + extra
+            assert finalized.status is (
+                TurnStatus.COMPLETED if decision == "retry" else TurnStatus.FAILED
+            )
+        finally:
+            await application.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_invalid_live_budget_rejects_retry_without_discarding_checkpoint(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("write_file",)
+    )
+    graph = CompletingRecoveryGraph(states)
+    for total in (36410, 262144):
+        (home / "config.yaml").write_text(
+            f"version: 2\nbudgets:\n  total_context_tokens: {total}\n", encoding="utf-8"
+        )
+        sink = CollectingEventSink()
+        app, backend, _ = await _restart_with_graph(
+            home, workspace, graph, sink, monkeypatch
+        )
+        try:
+            [required] = _recovery_events(sink)
+            assert required.turn_id == turn.id
+            if total == 36410:
+                denied = await app.respond_interaction(
+                    required.payload.interaction_id, "retry"
+                )
+                assert (
+                    denied.error
+                    and denied.error.code is ProductErrorCode.CONFIGURATION_INVALID
+                )
+                assert backend._checkpoints and await backend._checkpoints.exists(
+                    turn.id
+                )
+                current = (await app.get_state()).value
+                assert (
+                    current
+                    and current.pending_interaction_id
+                    == required.payload.interaction_id
+                )
+            else:
+                assert (
+                    await app.respond_interaction(
+                        required.payload.interaction_id, "abort"
+                    )
+                ).ok
+            assert not graph.calls
+        finally:
+            await app.shutdown()
+
+
+async def _interrupt_change(
+    home: Path, workspace: Path, turn: Turn, state: AgentState, phase: str
+) -> str:
+    root = home / "state"
+    database = ApplicationSQLite(root / "application.db")
+    await database.initialize()
+    try:
+        store = SQLiteChangeSetStore(database)
+        blobs = FileChangeBlobStore(root / "change-journal")
+        identity = resolve_workspace(workspace)
+        journal = ChangeJournal(store, blobs, identity)
+        change = await journal.begin(
+            session_id="session_recovery", turn_id=turn.id, workspace=identity
+        )
+        path = workspace / "sample.txt"
+        path.write_bytes(b"old")
+        mode = stat.S_IMODE(path.stat().st_mode)
+        before, after = blobs.put(b"old"), blobs.put(b"new")
+        await store.save_pending(
+            PendingMutation(
+                id="operation_pending",
+                change_set_id=change.id,
+                workspace_key=identity.key,
+                relative_path="sample.txt",
+                kind=FileChangeKind.UPDATED,
+                node_type=FileNodeType.FILE,
+                before_hash=before,
+                before_blob=before,
+                before_mode=mode,
+                intended_after_hash=after,
+                intended_after_blob=after,
+                intended_after_mode=mode,
+                created_at=datetime.now(UTC),
+            )
+        )
+        if phase == "intent":
+            return change.id
+        path.write_bytes(b"other" if phase == "conflict" else b"new")
+        if phase in {"written", "conflict"}:
+            return change.id
+        await journal.reconcile_pending()
+        if phase == "recorded":
+            return change.id
+        repositories = SQLiteConversationRepositories(database)
+        await repositories.finalize(
+            ToolActivityDraft(
+                thread_id=turn.thread_id,
+                turn_id=turn.id,
+                operation_id="operation_agent",
+                call_id="call_recovery_1",
+                origin=ToolExecutionOrigin.AGENT,
+                tool_name="edit_file",
+                outcome="success",
+                change_set_id=change.id,
+                duration_ms=1,
+            )
+        )
+        if phase == "audited":
+            return change.id
+        result = ToolResult(
+            call_id="call_recovery_1",
+            tool_name="edit_file",
+            status=ToolStatus.SUCCESS,
+            content="edited",
+        )
+        message = ToolResultMessage(call_id=result.call_id, content=result.content)
+        state["tool_calls"] = 1
+        state["next_tool_index"] = 1
+        state["tool_results"] = [result.model_dump(mode="json")]
+        state["messages"].append(message.model_dump(mode="json"))
+        state["context_estimated_tokens"] += estimate_messages((message,))
+        async with sqlite_checkpoint_saver(root / "checkpoints.db") as saver:
+            checkpoint = empty_checkpoint()
+            checkpoint["channel_values"] = dict(state)
+            await saver.aput(
+                {"configurable": {"thread_id": turn.id, "checkpoint_ns": ""}},
+                checkpoint,
+                {},
+                {},
+            )
+        if phase == "terminal":
+            await ConversationService(store=repositories).fail_turn(
+                turn.id, "interrupted"
+            )
+        return change.id
+    finally:
+        await database.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "phase", ["intent", "written", "recorded", "audited", "checkpointed", "terminal"]
+)
+async def test_journal_evidence_survives_restart_without_claiming_tool_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("edit_file",)
+    )
+    identifier = await _interrupt_change(home, workspace, turn, states[turn.id], phase)
+    graph = CompletingRecoveryGraph(states)
+    audited = phase in {"audited", "checkpointed", "terminal"}
+    recorded = phase != "intent"
+    for restart in range(2):
+        sink = CollectingEventSink()
+        app, _, _ = await _restart_with_graph(home, workspace, graph, sink, monkeypatch)
+        try:
+            if phase == "terminal":
+                assert not _recovery_events(sink)
+            else:
+                [event] = _recovery_events(sink)
+                prompt = event.payload
+                assert prompt.target.count(identifier) == 1
+                assert "applied" in prompt.target
+                assert ("sample.txt" in prompt.target) is recorded
+                assert ("No linked tool activity" in prompt.target) is not audited
+                assert "does not undo" in prompt.prompt
+                if phase != "checkpointed":
+                    assert "edit_file" in prompt.prompt
+                    assert prompt.choices[0].decision == "abort"
+                else:
+                    assert prompt.choices[0].decision == "retry"
+                if restart == 1:
+                    assert (
+                        await app.respond_interaction(prompt.interaction_id, "abort")
+                    ).ok
+            if restart == 1:
+                page = await app.read_thread(ThreadReadQuery(thread_id=turn.thread_id))
+                assert page.ok and page.value is not None
+                [summary] = page.value.change_sets
+                assert (
+                    summary.change_set_id == identifier and summary.turn_id == turn.id
+                )
+                assert summary.operation_id == ("operation_agent" if audited else None)
+                assert len(summary.changes) == int(recorded)
+                assert len(page.value.view.tool_activities) == int(audited)
+                assert (
+                    await app.execute_command(
+                        CommandIntent(
+                            name=CommandName.RESUME, arguments=(turn.thread_id,)
+                        )
+                    )
+                ).ok
+                status = await app.execute_command(
+                    CommandIntent(name=CommandName.STATUS)
+                )
+                assert status.value is not None and status.value.kind == "result"
+                assert isinstance(status.value.payload, StatusCommandPayload)
+                assert status.value.payload.snapshot.changed_file_count == int(recorded)
+                diff = await app.execute_command(
+                    CommandIntent(name=CommandName.DIFF, arguments=(identifier,))
+                )
+                assert diff.value is not None and diff.value.kind == "result"
+                assert isinstance(diff.value.payload, DiffCommandPayload)
+                assert diff.value.payload.change_set_id == identifier
+                assert (
+                    "sample.txt" if recorded else "No recorded file changes"
+                ) in diff.value.payload.content
+            assert graph.calls == []
+            assert (workspace / "sample.txt").read_bytes() == (
+                b"new" if recorded else b"old"
+            )
+        finally:
+            await app.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_pending_conflict_keeps_user_content_across_restarts(
+    tmp_path: Path,
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("edit_file",)
+    )
+    await _interrupt_change(home, workspace, turn, states[turn.id], "conflict")
+    for _ in range(2):
+        sink = CollectingEventSink()
+        app = await composition.compose_local_application(
+            home=home, workspace=workspace, event_sink=sink, environ={}
+        )
+        try:
+            boot = await app.initialize()
+            assert (
+                boot.error is not None
+                and boot.error.code is ProductErrorCode.RECOVERY_REQUIRED
+            )
+            assert not _recovery_events(sink)
+            assert (workspace / "sample.txt").read_bytes() == b"other"
+        finally:
+            await app.shutdown()
+
+
+@pytest.mark.asyncio
+async def test_empty_latest_set_links_only_to_the_earlier_workspace_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, workspace, [turn], states = await _seed_recovery_application(
+        tmp_path, tool_names=("edit_file",)
+    )
+    earlier = await _interrupt_change(
+        home, workspace, turn, states[turn.id], "recorded"
+    )
+    database = ApplicationSQLite(home / "state" / "application.db")
+    await database.initialize()
+    try:
+        store = SQLiteChangeSetStore(database)
+        original = await store.get(earlier)
+        assert original
+        for identifier, key in (
+            ("change_other", "foreign"),
+            ("change_empty", original.workspace_key),
+        ):
+            when = datetime.now(UTC)
+            await store.save(
+                original.model_copy(
+                    update={
+                        "id": identifier,
+                        "workspace_key": key,
+                        "files": [],
+                        "created_at": when,
+                        "sealed_at": when,
+                    }
+                )
+            )
+    finally:
+        await database.aclose()
+    sink = CollectingEventSink()
+    app, _, _ = await _restart_with_graph(
+        home, workspace, CompletingRecoveryGraph(states), sink, monkeypatch
+    )
+    try:
+        [required] = _recovery_events(sink)
+        target = required.payload.target
+        assert (
+            "change_empty" in target
+            and earlier in target
+            and "change_other" not in target
+        )
+        assert (
+            await app.respond_interaction(required.payload.interaction_id, "abort")
+        ).ok
+        page = await app.read_thread(ThreadReadQuery(thread_id=turn.thread_id))
+        assert page.value is not None
+        assert [c.change_set_id for c in page.value.change_sets] == [
+            earlier,
+            "change_empty",
+        ]
+        diff = await app.execute_command(CommandIntent(name=CommandName.DIFF))
+        assert diff.value is not None and diff.value.kind == "result"
+        assert isinstance(diff.value.payload, DiffCommandPayload)
+        assert diff.value.payload.change_set_id == "change_empty"
+        assert f"/diff {earlier}" in diff.value.payload.content
+        undo = await app.execute_command(CommandIntent(name=CommandName.UNDO))
+        assert undo.value is not None and earlier not in undo.value.model_dump_json()
+        assert (workspace / "sample.txt").read_bytes() == b"new"
+    finally:
+        await app.shutdown()
+
+
 async def _restart_with_graph(
     home: Path,
     workspace: Path,
     graph: CompletingRecoveryGraph,
     sink: CollectingEventSink,
     monkeypatch: pytest.MonkeyPatch,
+    *,
+    environ: dict[str, str] | None = None,
 ) -> tuple[LocalApplication, composition._LocalApplicationBackend, JsonRpcDispatcher]:
     monkeypatch.setattr(composition, "compile_agent_graph", lambda saver: graph)
     application = await composition.compose_local_application(
         home=home,
         workspace=workspace,
         event_sink=sink,
-        environ={"DEEPSEEK_API_KEY": "test-key"},
+        environ=environ or {"DEEPSEEK_API_KEY": "test-key"},
         gateway_factory=lambda provider, model: cast(Any, object()),
     )
     backend = cast(composition._LocalApplicationBackend, application._backend)

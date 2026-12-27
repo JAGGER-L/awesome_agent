@@ -55,6 +55,11 @@ Application 的职责被有意拆分到聚焦的模块中：
 `composition.py` 可能较大，因为它负责装配和启动顺序。它不能成为命令语义、图路由、
 任意结果构造或展示格式化的容器。
 
+`ConversationCommandService` 负责 `/search` 的参数解析与选择。列出匹配项是只读操作。
+选择结果时，分派器持有独占租约，命令服务按准确的 Thread ID 重新核验查询和工作区，
+通过与 `/resume` 相同的原子切换流程选中会话。切换前取消会保留当前选择。
+分页请求 `thread.search` 仍是独立的只读入口。
+
 ### Bootstrap phase 所有权
 
 `LocalApplication` 持有一个具体的 `ApplicationBootstrap`；Protocol 或 UI 组件都不能改变
@@ -183,7 +188,10 @@ execute_one_tool
 
 `tool_results` 存储每个完整序列化的 `ToolResult`，包括其中由 Core 定义的最小
 `Citation` tuple。每个 result 完成后，Agent 会在 `AgentState.citations` 中派生有序 Turn
-快照；该快照和 `web_requests` 计数都会经过 checkpoint recovery。Finalization 校验
+快照。该快照和 `web_requests` 计数都会经过 checkpoint recovery。Application 在批准后、
+请求提供商前，将递增的 Web 计数提交至 SQLite 中进行中 Turn 的 usage。事务核对
+Workspace、Thread、Turn、状态及冻结预算，旧计数无法重复占用同一份额度。恢复和所有
+终态均保留检查点与持久预留中的较大值，计数中不附加查询或 URL。Finalization 校验
 `[[S1]]` marker，Conversation 把同一来源随 assistant entry 持久化，Protocol v5 再投影给
 TUI 与 headless 界面。
 
@@ -218,8 +226,10 @@ Agent 必须在每条路由上维持以下属性：
 | 提供商重试 | 2 | 6 |
 | 压缩次数 | 2 | 10 |
 
-活动执行时间只在模型、工具和压缩阶段计费；用户考虑是否审批时的墙钟时间不计入。
-最后一次模型调用容量可以在禁用工具的情况下保留，从而仍能生成有界的最终响应。
+活动执行时间包括模型和工具执行、实际发起的压缩、回答后的可选模型调用及其重试。
+每次运行执行图时，等待工具审批会暂停预算计时。进程和网络超时独立计时。
+中断时保留最近一次写入检查点的累计值，恢复后只累加新的执行时间，不计离线时长。
+最后一次模型调用可以保留给禁用工具的有界回答。
 
 预算计数器会写入 checkpoint。恢复过程会对照产品 Turn 校验这些计数器；遇到不可能的
 值或未闭合的消息链时会拒绝恢复，而不会从推断出来的状态重新启动。
@@ -229,6 +239,10 @@ Agent 必须在每条路由上维持以下属性：
 Application 在执行图之前捕获显式路径快照和已启用的本地 memory；随后 Agent 的
 `prepare_context` 节点调用注入的 context service。准备好的 manifest 既作为产品
 投影记录，也写入图状态。后续压缩可以重建有界基础上下文，同时保留活动的工具尾部。
+准备上下文或接收工具结果时，如果输入无法容纳，可以提前结束 Turn。
+完整工具批次使输入跨过阈值时，可以转入压缩。
+模型在可见输出前因上下文超限拒绝请求时，保留上一批调用和已消费游标供检查点校验。
+只有游标之后尚未消费的调用可以执行。观察结果缺失或乱序时，恢复会在重放工具之前停止。
 
 ```text
 Application accepts Turn
@@ -241,6 +255,16 @@ Application accepts Turn
 
 Application service 负责访问 Conversation 和工作区快照；Agent 不知道具体的 SQLite
 仓库或文件系统发现逻辑。
+
+## 流式输出与完成判定
+
+流式片段是临时展示。只有唯一的成功终态、非空白回答、没有待执行工具且没有待处理压缩请求时，
+才可提交成功。有效的预算收尾可使用 `budget_final_response`、`tool_budget_exhausted`
+或 `active_time_budget_exhausted`。超时、缺失或重复的结束帧、内容过滤、长度截断和未知停止原因都不能交付成功回答。
+已有可见输出后，上下文错误不会触发自动重放。
+
+启动恢复使用同一判定，包括旧检查点中的文本。恢复从工具观察结果提取引用，
+只重复确定性的来源校验，不重复可选的模型调用或记忆操作。
 
 ## 回答后 Finalizer 端口
 

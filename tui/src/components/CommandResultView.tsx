@@ -1,6 +1,7 @@
-import { Text } from "ink";
+import { Box, Text } from "ink";
 
 import type { CommandPresentation } from "../commands/presenters.js";
+import { visibleControls } from "../layout/literal.js";
 import { MarkdownBlock } from "../markdown/MarkdownBlock.js";
 import {
   AlignedRows,
@@ -60,12 +61,14 @@ export function CommandResultView({
       return (
         <ResultPanel title={presentation.title} tone="info" width={width}>
           {presentation.changeSetId ? (
-            <Text>Change set · {presentation.changeSetId}</Text>
+            <Text>
+              Change set · {visibleControls(presentation.changeSetId)}
+            </Text>
           ) : null}
-          <MarkdownBlock
-            source={presentation.source}
-            width={Math.max(1, width - 4)}
-          />
+          <Text>Recorded snapshots · before → after</Text>
+          <Text wrap="wrap">
+            {presentation.source.split("\n").map(visibleControls).join("\n")}
+          </Text>
         </ResultPanel>
       );
     case "error":
@@ -77,42 +80,55 @@ export function CommandResultView({
     case "change": {
       const count = presentation.paths.length;
       return (
-        <ExpandableDetails
-          expanded={detailsExpanded}
-          summary={
-            <Text>
-              ✓ {presentation.title} · {count} {count === 1 ? "file" : "files"}{" "}
-              · {presentation.lifecycle}
-            </Text>
-          }
-        >
-          <ResultPanel
-            title={presentation.title}
-            tone={presentation.warning ? "warning" : "success"}
-            width={width}
+        <Box flexDirection="column">
+          <ExpandableDetails
+            expanded={detailsExpanded}
+            summary={
+              <Text>
+                ✓ {presentation.title} · {count}{" "}
+                {count === 1 ? "file" : "files"} · {presentation.lifecycle}
+              </Text>
+            }
           >
-            <AlignedRows
+            <ResultPanel
+              title={presentation.title}
+              tone={presentation.warning ? "warning" : "success"}
               width={width}
-              rows={[
-                { label: "Change set", value: presentation.changeSetId },
-                { label: "Lifecycle", value: presentation.lifecycle },
-                ...presentation.paths.map((path, index) => ({
-                  label: `File ${index + 1}`,
-                  value: path,
-                })),
-                ...(presentation.warning
-                  ? [
-                      {
-                        label: "Warning",
-                        value: presentation.warning,
-                        status: "warning" as const,
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-          </ResultPanel>
-        </ExpandableDetails>
+            >
+              <AlignedRows
+                width={width}
+                rows={[
+                  {
+                    label: "Change set",
+                    value: visibleControls(presentation.changeSetId),
+                  },
+                  { label: "Lifecycle", value: presentation.lifecycle },
+                  ...presentation.paths.map((path, index) => ({
+                    label: `File ${index + 1}`,
+                    value: visibleControls(path),
+                  })),
+                  ...(presentation.warning
+                    ? [
+                        {
+                          label: "Warning",
+                          value: presentation.warning,
+                          status: "warning" as const,
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            </ResultPanel>
+          </ExpandableDetails>
+          {!detailsExpanded && (
+            <Text>
+              Review · /diff {visibleControls(presentation.changeSetId)}
+            </Text>
+          )}
+          {!detailsExpanded && presentation.warning && (
+            <Text>⚠ {visibleControls(presentation.warning)}</Text>
+          )}
+        </Box>
       );
     }
     default:

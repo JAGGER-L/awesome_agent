@@ -7,7 +7,7 @@ scheme, compatibility proxy, or promise that third-party clients can mix
 versions independently.
 
 Protocol version **5** is paired with the exact installed product version. The
-current repository product version is **1.3.1**. Event envelopes have their own
+current repository product version is **1.4.0**. Event envelopes have their own
 version **1**. Both contract identifiers come from `contract-versions.json`;
 the product value continues to come from `VERSION`.
 
@@ -106,7 +106,7 @@ rejection to the existing handshake error. `initialize` must use:
   "params": {
     "protocol_version": 5,
     "client_name": "awesome",
-    "client_version": "1.3.1"
+    "client_version": "1.4.0"
   }
 }
 ```
@@ -133,11 +133,11 @@ initialize and interaction outcomes update Application first. This ownership
 is internal and remains part of the Protocol v5 wire contract.
 
 Before ready, ordinary requests receive JSON-RPC `-32002` with diagnostic
-`server_not_initialized` or `server_not_ready`. The deliberate exception is
-`skill.list`, `skill.install`, and `skill.remove`: each is admitted only while
+`server_not_initialized` or `server_not_ready`. The exceptions are
+`workspace.trust`, `skill.list`, `skill.install` and `skill.remove`. Each is admitted only while
 Application is exactly `UNINITIALIZED`. Application reserves one mutually
 exclusive pre-initialize transition for the request. While it is active,
-another Skill package request or `initialize` receives
+another pre-initialize management request or `initialize` receives
 `preinitialize_operation_in_progress`. Completion does not call `initialize`
 or advance the bootstrap phase; Application remains `UNINITIALIZED`.
 
@@ -151,6 +151,13 @@ second initialize receives `initialization_in_progress`. A matching bootstrap
 `interaction.respond` is admitted while waiting. `operation.cancel` and
 `shutdown` are urgent controls and remain admitted before ready.
 
+After initialization starts, `workspace.trust` receives
+`trust_management_requires_uninitialized`. Status accepts no additional keys.
+Revoke requires the exact current key (`ws_` and 32 lowercase hexadecimal
+characters). An unrelated key, missing key, explicit null, extra field or
+attempt to grant trust is refused. The result describes the post-operation
+state. `revoked` is true only when this request removed trust.
+
 ## Method catalog
 
 All method results use the `ApplicationResult<T>` envelope described below.
@@ -159,6 +166,7 @@ Lengths are Unicode string lengths after JSON decoding.
 | Method | Strict params | Successful value |
 | --- | --- | --- |
 | `initialize` | `protocol_version`; `client_name` 1–128; `client_version` 1–64 | `InitializeResult` |
+| `workspace.trust` | `{ "action": "status" }` or `{ "action": "revoke", "workspace_key": string }` | Current `workspace_key`, `canonical_path` (1–32,768 characters), boolean `trusted` and `revoked` |
 | `skill.list` | `{}` | `{ "skills": [{ "name": string, "description": string }] }`; at most 512 entries, unique and name-sorted |
 | `skill.install` | `source_path` 1–4,096 with no surrounding whitespace, NUL, CR, or LF; optional strict Boolean `replace`, default false | `{ "name": string, "status": "installed" | "replaced" }`; name is canonical |
 | `skill.remove` | canonical `name` matching `[a-z][a-z0-9-]{0,63}` | `{ "name": string, "status": "removed" }` |
@@ -243,7 +251,8 @@ Assistant entry metadata contains an ordered `citations` array. Each strict
 source has `id` (`S1...`), bounded single-line `title`, and an absolute HTTPS
 `url`; IDs are contiguous and URLs unique within the Turn. Turn budgets and
 usage also include non-negative `web_requests`, whose configured hard maximum
-is eight.
+is eight. Usage counts local reservations before sending, including units
+whose delivery is uncertain after interruption.
 
 ### Turn and direct acceptance
 
@@ -260,6 +269,16 @@ ordinary approval matrix: the exact `!` input is explicit user authority and the
 Direct Operation gets an independent Full-access permission session.
 
 ### `command.execute`
+
+A plain `context` result keeps `categories`, `total_tokens` (manifest estimates)
+and `budget_tokens` (configured total). Only `context` with the single argument
+`details` requests the `context_details` result. It separates the current
+input limit from the most recent retained snapshot. Missing snapshot or
+coverage information is left unknown. File previews include only a filtered
+relative path (160 characters at most), an estimate and a truncation flag.
+At most eight are returned. In `compact`, unchanged coverage and zero model
+calls indicate no new candidates. A successful summary counts each retry in
+`usage.model_calls`.
 
 Params are a closed `CommandIntent`:
 
@@ -328,6 +347,9 @@ may return a confirmation path for an explicit save-unverified retry, while a
 key the Provider rejects is not saved. For `mem0` and `tavily`, Core performs no
 remote credential validation and saves any locally valid input; an invalid key
 fails only when a later Mem0 or Web operation reaches the service.
+Locally saved Mem0 and Tavily keys return `configured` with diagnostic
+`credential_saved_unverified`. This also describes an explicit unverified
+save for a model provider. A remotely validated save returns `credential_saved`.
 
 The result contains `source` only when Core can report a selected credential
 source. It is normally `awesome` after a successful save, but invalid,

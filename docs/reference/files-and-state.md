@@ -348,6 +348,12 @@ layout from the product's schema, while the Turn record provides the join. A
 missing or corrupt checkpoint never causes Awesome to invent continuation
 state; it produces a recovery error/decision.
 
+If you see `checkpoint_cleanup_pending`, the affected Turn is already terminal.
+Restart after checking file locks and available storage. Awesome retains
+undecodable records and retries cleanup when readable. A retryable
+`state_unavailable` during checkpoint reads blocks activation. Preserve the
+entire state directory when seeking help.
+
 ## Change Journal blobs
 
 `<HOME>/state/change-journal/blobs/<first-two-hex>/<sha256>` stores
@@ -415,11 +421,18 @@ step rolls back every schema and data change and leaves the backup available for
 manual recovery. Startup never automatically restores that backup or resets
 state. Newer, unknown, corrupt, unreadable, and locked states fail closed.
 
-After confirmation, reset validates that the exact `<HOME>/state` boundary is
-not a symlink, renames it to a same-parent staging directory, initializes a new
-`application.db`, then removes staging. Initialization failure restores the old
-directory. Cleanup failure also attempts restoration and reports a bounded
-diagnostic.
+The initial selection is **Exit**. After explicit confirmation, reset checks
+the exact `<HOME>/state` boundary, rejects symlinks and renames the old
+directory to a sibling. It checks the new database's version, tables, indexes,
+empty contents and SQLite `quick_check` before committing the replacement.
+If initialization or validation fails, Awesome restores the original directory.
+If the path is occupied again, it preserves both directories and reports
+`state_rollback_failed` in the diagnostic data.
+
+Once validation succeeds, the new database is authoritative. A
+`state_cleanup_pending` warning names the retired directory if cleanup fails.
+It can contain partial, private data. Keep it private and do not restore it
+over the new state.
 
 Reset removes:
 

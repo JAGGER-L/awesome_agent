@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   MAX_FRAME_BYTES,
@@ -10,6 +10,65 @@ import {
 const encoder = new TextEncoder();
 
 describe("NdjsonDecoder", () => {
+  it("keeps cumulative copies linear in fragmented frame size", () => {
+    const frame = encodeFrame({ text: "a".repeat(8192) });
+    const decoder = new NdjsonDecoder();
+    const writes = vi.spyOn(Uint8Array.prototype, "set");
+    let frames: unknown[] = [];
+    let copied = 0;
+    try {
+      for (let i = 0; i < frame.length; i += 64)
+        frames = decoder.push(frame.subarray(i, i + 64));
+      for (const [source] of writes.mock.calls) copied += source.length;
+    } finally {
+      writes.mockRestore();
+    }
+    expect(frames).toEqual([{ text: "a".repeat(8192) }]);
+    expect(copied).toBeLessThanOrEqual(3 * frame.length);
+  });
+  it("never borrows a reused read buffer and decodes every byte split", () => {
+    const decoder = new NdjsonDecoder();
+    const byte = new Uint8Array(1);
+    const results: unknown[] = [];
+    for (const value of encoder.encode(
+      '{"text":"中文👩‍💻"}\r\n\n{"n":2}\n{"last":true}',
+    )) {
+      byte[0] = value;
+      results.push(...decoder.push(byte));
+      byte.fill(0);
+    }
+    results.push(...decoder.finish());
+    expect(results).toEqual([{ text: "中文👩‍💻" }, { n: 2 }, { last: true }]);
+    expect(() => decoder.finish()).toThrow(NdjsonError);
+    expect(() => decoder.push(byte)).toThrow(NdjsonError);
+  });
+  it("releases large frames before short frames, CRLF and malformed input", () => {
+    const decoder = new NdjsonDecoder();
+    const exact = { x: "w".repeat(MAX_FRAME_BYTES - 8) };
+    const frame = encodeFrame(exact);
+    const tail = encoder.encode('\n{"next":true}\r\n[]\n');
+    expect(decoder.push(frame.subarray(0, 4000))).toEqual([]);
+    expect(decoder.push(frame.subarray(4000, MAX_FRAME_BYTES))).toEqual([]);
+    expect(decoder.push(tail)).toEqual([exact, { next: true }, []]);
+    expect(() => decoder.push(encoder.encode("bad\n"))).toThrow(
+      "not valid JSON",
+    );
+    expect(decoder.push(encoder.encode("true\n"))).toEqual([true]);
+    expect(decoder.finish()).toEqual([]);
+  });
+  it("discards oversize fragments only to their terminator and bounds EOF", () => {
+    const decoder = new NdjsonDecoder();
+    decoder.push(new Uint8Array(MAX_FRAME_BYTES - 3));
+    expect(() => decoder.push(encoder.encode("four"))).toThrow("exceeds");
+    expect(decoder.push(encoder.encode("tail"))).toEqual([]);
+    expect(decoder.push(encoder.encode("\r\n1\n2\n3"))).toEqual([1, 2]);
+    expect(decoder.finish()).toEqual([3]);
+    const partial = new NdjsonDecoder();
+    expect(() => partial.push(new Uint8Array(MAX_FRAME_BYTES + 1))).toThrow(
+      "exceeds",
+    );
+    expect(() => partial.finish()).toThrow("not terminated");
+  });
   it("decodes split UTF-8 code points", () => {
     const decoder = new NdjsonDecoder();
     const frame = encodeFrame({ text: "😀" });

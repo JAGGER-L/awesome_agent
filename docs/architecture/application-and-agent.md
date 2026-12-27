@@ -59,6 +59,13 @@ Application responsibilities are deliberately split into focused modules:
 must not become a home for command semantics, graph routes, arbitrary result
 construction, or presentation formatting.
 
+`ConversationCommandService` owns `/search` parsing and selection. Listing
+matches is an observation. Selecting one requires the dispatcher's exclusive
+lease, rechecks the query and Workspace against that exact Thread ID and
+uses the same atomic transition as `/resume`. Cancellation before the
+transition preserves the current selection. The paginated `thread.search`
+request remains a separate, read-only surface.
+
 ### Bootstrap phase ownership
 
 `LocalApplication` owns one concrete `ApplicationBootstrap`; no Protocol or UI
@@ -213,7 +220,12 @@ The graph operates on `AgentState`, a strict checkpoint contract containing:
 `tool_results` stores each complete serialized `ToolResult`, including its
 tuple of minimal Core `Citation` values. After each result, Agent derives the
 ordered Turn snapshot in `AgentState.citations`; both that snapshot and the
-`web_requests` counter survive checkpoint recovery. Finalization validates
+`web_requests` counter survive checkpoint recovery. The Application commits
+an increasing Web count in the in-progress Turn's SQLite usage after approval
+and before provider dispatch. The transaction verifies workspace, Thread, Turn,
+status and frozen budget. A stale count cannot claim the same unit twice.
+Recovery and every terminal outcome retain the higher of checkpoint usage and
+durable reservations. No query or URL is added to the counter. Finalization validates
 `[[S1]]` markers, Conversation persists the same sources with the assistant
 entry, and Protocol v5 projects them to the TUI and headless surfaces.
 
@@ -252,10 +264,12 @@ does not claim those semantics today.
 | provider retries | 2 | 6 |
 | compressions | 2 | 10 |
 
-Active execution time is charged around model, tool, and compression segments;
-it is not wall-clock age while the user considers an approval. The last model
-capacity can be reserved with tools disabled so a bounded final response is
-still possible.
+Active time includes model and tool execution, attempted compression and optional
+post-answer model work, including retries. Each graph invocation pauses its
+budget clock while waiting for tool approval. Process and network timeouts
+use independent clocks. An interruption preserves the last checkpointed
+total. Recovery adds new segments without counting offline time.
+The last model call can be reserved with tools disabled for a bounded answer.
 
 Budget counters are checkpointed. Recovery validates them against the product
 Turn and rejects impossible or open message chains rather than restarting from
@@ -267,7 +281,12 @@ Application captures explicit path snapshots and enabled local memory before
 graph execution, then Agent's `prepare_context` node calls the injected context
 service. The prepared manifest is recorded as a product projection and in graph
 state. Subsequent compression can rebuild bounded base context while preserving
-the active tool tail.
+the active tool tail. Preparation or a tool result can also end the Turn if the
+input cannot fit. A completed tool batch can route to compression when it
+crosses the input threshold. A context-length rejection before visible output retains
+both the last batch and its consumed index for checkpoint validation. Only
+calls beyond the consumed prefix can run. Missing or reordered observations
+stop recovery before a tool can be replayed.
 
 ```text
 Application accepts Turn
@@ -280,6 +299,20 @@ Application accepts Turn
 
 The Application service owns access to Conversation and workspace snapshots;
 Agent remains unaware of concrete SQLite repositories or filesystem discovery.
+
+## Streaming and completion
+
+Visible deltas are provisional. Only one successful terminal response with a
+nonblank answer, no pending calls and no compression request may be committed.
+Valid reserved summaries can end with `budget_final_response`,
+`tool_budget_exhausted` or `active_time_budget_exhausted`. A timeout, missing
+or duplicate finish, filter, length limit or unknown stop cannot deliver a
+successful answer. Once visible output has started, a context error cannot
+trigger automatic replay.
+
+At startup, the same test applies to saved text, including older checkpoints.
+Recovery derives citations from tool observations and repeats only deterministic
+source validation. It does not repeat optional model or memory work.
 
 ## Post-answer finalizer port
 

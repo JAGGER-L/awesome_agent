@@ -47,6 +47,7 @@ Python object，这里仍是最终不变量边界。
 | 方法 | 用途 |
 | --- | --- |
 | `initialize` | 协商身份并执行启动/bootstrap |
+| `workspace.trust` | 初始化前查询或撤回当前目录的持久信任 |
 | `skill.list` | 在初始化前列出有效的已安装 User Skill 包 |
 | `skill.install` | 在初始化前校验并安装或替换一个本地 User Skill 包 |
 | `skill.remove` | 在初始化前移除一个已安装 User Skill 包 |
@@ -133,7 +134,11 @@ Host 在 dispatch 前把 method 映射到封闭的 `ApplicationOperation` 集合
 查询 admission decision。它只负责把拒绝转换到 wire；不会维护另一套 phase enum，也不会
 检查序列化 request/result payload 来推进 readiness。
 
-三个私有 `skill.*` method 是 plain `UNINITIALIZED` 状态下唯一看似普通但可用的方法。它们
+信任管理 CLI 不加载项目输入或执行迁移。撤回时核对当前工作区键，在写入完成前持有共享状态租约、
+排他的路径和实体租约。正常启动在持有租约后再次核对持久信任，随后才激活项目输入。
+信任管理命令完成请求后关闭私有进程。
+
+`workspace.trust` 与三个私有 `skill.*` method 仅在 `UNINITIALIZED` 下可用。它们
 共用一个由 Application 持有的 pre-initialize guard，彼此互斥，也与 `initialize` 互斥，且绝不
 自行初始化 Application。一个请求完成后，私有 client 可以初始化同一个 Core，discovery 会
 观察到变更后的 User 包目录。官方 `awesome skills` CLI 则执行一个请求后关闭 Core。两条路径
@@ -154,6 +159,10 @@ Core 把每条请求行限制为 1 MiB。TUI 对编码后的请求和解码后�
 Core output writer 会将一整行串行化，并在写入前检查紧凑 UTF-8 的实际字节数。Core 读取
 一条顺序字节流，而准入的普通请求在独立 task 中运行。这样，缓慢的提供商或命令不会
 阻塞紧急控制请求的解析。
+
+TUI 直接解码输入块内的完整行。跨块时，TUI 将片段复制到自有缓冲区，按需倍增容量，
+上限为 1 MiB。收到完整行或超限后即释放缓冲区。UTF-8 校验在整行收齐后进行，
+文件结束时没有换行符的尾行也会校验。
 
 | 资源 | 上限 |
 | --- | ---: |
@@ -312,6 +321,11 @@ grapheme-aware logical cursor
   -> ancestor useCursor physical terminal position
 ```
 
+输入框、Markdown 表格与对齐的结果行按同一规则计算字素占用的终端列数。
+制表符显示为四个空格，保留原始草稿。表格按自然列宽排列。空间不足时，改为按字段换行，
+保留长路径末尾。下一字素换到新行时，其前方的光标也移到新行第零列。
+终端字体和模糊宽度设置仍可能影响实际显示。
+
 `TerminalSurfaceLayout` 持有 `useCursor`。每次 active Composer commit 时，后代的
 insertion effect 都会在 host mutation 之后重新计算当前 Ink Yoga layout，并在祖先的 cursor
 effect 运行前发布该位置。因此，流式内容与光标来自同一份 layout；缓存的 `useBoxMetrics`
@@ -362,6 +376,12 @@ start 与后续 delta 早于 command response 到达 stdio，它们仍进入新 
 
 重连或 resume 后，`thread.read` 是持久化来源。实时投影按稳定 identity 合并，而不是
 盲目追加，从而避免 event 与 hydration transcript 描述同一事实时产生重复消息。
+
+工具和变更只要带有 Turn ID，就归属该 Turn，即使同时有 Operation ID。
+只有直接命令按无 Turn 的 Operation 归组。已完成的 Turn 以助手条目作为跨页展示的锚点。
+没有回答时使用用户条目，包括失败和取消的 Turn。历史回答与终止原因冲突时保留原文并提示。
+重连时用持久化记录替换对应活动。撤销和重做会更新对应变更集的生命周期。
+直接命令的工具事件按 Operation、Thread 和调用 ID 配对，结束后读取持久记录。
 
 非致命请求失败会继续显示在当前 transcript 中，Composer 仍可使用。畸形 Core event、
 传输损坏或 Core 退出则是 fatal，因为界面无法继续证明其投影；此时会禁用输入，而不会

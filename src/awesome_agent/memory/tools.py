@@ -21,11 +21,13 @@ from awesome_agent.core.tools.contracts import (
 )
 from awesome_agent.core.tools.errors import ExpectedToolFailure
 from awesome_agent.core.tools.registry import (
+    ApprovalTargetResolver,
     RegisteredTool,
     ToolAdmitter,
     ToolRegistry,
     ToolReplaySafety,
 )
+from awesome_agent.memory.local_file import MemoryDocumentInvalid
 from awesome_agent.memory.models import (
     MemoryMutationResult,
     MemoryMutationStatus,
@@ -103,6 +105,7 @@ def _registered_local_memory_tools(
 ) -> tuple[RegisteredTool, ...]:
     read_admit = _memory_admitter(service, mutation=False)
     mutation_admit = _memory_admitter(service, mutation=True)
+    review = _memory_review(service)
     return (
         RegisteredTool(
             spec=ToolSpec(
@@ -137,7 +140,8 @@ def _registered_local_memory_tools(
             handler=_add_handler(service),
             describe=_memory_describer("Add Memory", "add"),
             admit=mutation_admit,
-            replay_safety=ToolReplaySafety.REPLAYABLE,
+            approval_target_resolver=review,
+            replay_safety=ToolReplaySafety.NON_REPLAYABLE,
             cancellation_grace_seconds=_MEMORY_HANDLER_CANCELLATION_GRACE_SECONDS,
         ),
         RegisteredTool(
@@ -160,7 +164,8 @@ def _registered_local_memory_tools(
                 target_field="entry_id",
             ),
             admit=mutation_admit,
-            replay_safety=ToolReplaySafety.REPLAYABLE,
+            approval_target_resolver=review,
+            replay_safety=ToolReplaySafety.NON_REPLAYABLE,
             cancellation_grace_seconds=_MEMORY_HANDLER_CANCELLATION_GRACE_SECONDS,
         ),
         RegisteredTool(
@@ -183,7 +188,8 @@ def _registered_local_memory_tools(
                 target_field="entry_id",
             ),
             admit=mutation_admit,
-            replay_safety=ToolReplaySafety.REPLAYABLE,
+            approval_target_resolver=review,
+            replay_safety=ToolReplaySafety.NON_REPLAYABLE,
             cancellation_grace_seconds=_MEMORY_HANDLER_CANCELLATION_GRACE_SECONDS,
         ),
     )
@@ -211,20 +217,84 @@ def _memory_describer(
     target_field: str | None = None,
 ) -> Callable[[BaseModel], ToolInvocationDescription]:
     def describe(arguments: BaseModel) -> ToolInvocationDescription:
-        if target_field is None:
-            scope = getattr(arguments, "scope", None)
-            target = scope.value if isinstance(scope, MemoryScope) else "memory"
-        else:
-            candidate = getattr(arguments, target_field, None)
-            target = candidate if isinstance(candidate, str) else "memory"
+        assert isinstance(arguments, _MemoryArguments)
+        scope = arguments.scope
+        target = (
+            scope.value
+            if target_field is None
+            else str(getattr(arguments, target_field))
+        )
+        audience = (
+            "user memory (all workspaces)"
+            if scope is MemoryScope.USER
+            else "workspace memory (this workspace)"
+        )
+        prompt = (
+            f"Allow one change to {audience}? Action: {operation}."
+            if operation != "list"
+            else None
+        )
         return ToolInvocationDescription(
             verb=verb,
             display_target=target[:2_000],
             approval_operation=operation,
             approval_target=target[:8_000],
+            approval_prompt=prompt,
         )
 
     return describe
+
+
+def _memory_review(service: LocalMemoryService) -> ApprovalTargetResolver:
+    async def review(arguments: BaseModel) -> str:
+        assert isinstance(arguments, (MemoryAddArguments, MemoryRemoveArguments))
+        if not service.enabled:
+            raise ExpectedToolFailure(
+                ToolErrorCode.MEMORY_DISABLED, "Local file memory is disabled."
+            )
+        # Do not hold the file lock during human review. The mutation checks
+        # this exact expected_hash again under the lock, after approval.
+        doc = await _run_memory_call(lambda: service.snapshot(arguments.scope))
+        if doc.content_hash != arguments.expected_hash:
+            raise ExpectedToolFailure(
+                ToolErrorCode.MEMORY_CONFLICT,
+                "Local memory changed; list it again before retrying.",
+                retryable=True,
+                metadata={"content_hash": doc.content_hash},
+            )
+        fields: dict[str, str] = {}
+        if isinstance(arguments, (MemoryReplaceArguments, MemoryRemoveArguments)):
+            entry = next(
+                (item for item in doc.entries if item.id == arguments.entry_id), None
+            )
+            if entry is None:
+                raise ExpectedToolFailure(
+                    ToolErrorCode.NOT_FOUND,
+                    "Local memory entry was not found.",
+                    metadata={"content_hash": doc.content_hash},
+                )
+            fields["entry"] = entry.id
+            fields["before"] = (
+                service.review_content(entry.content) or "[hidden by memory policy]"
+            )
+        if isinstance(arguments, MemoryAddArguments):
+            after = service.review_content(arguments.content)
+            if after is None:
+                raise ExpectedToolFailure(
+                    ToolErrorCode.MEMORY_REJECTED,
+                    "Memory content was rejected by policy.",
+                    metadata={"content_hash": doc.content_hash},
+                )
+            fields["after"] = after
+        target = json.dumps(fields, ensure_ascii=False)
+        if len(target) > 8_000:
+            raise ExpectedToolFailure(
+                ToolErrorCode.MEMORY_REJECTED,
+                "Change is too long to review safely. Use /memory to edit it directly.",
+            )
+        return target
+
+    return review
 
 
 def _list_handler(service: LocalMemoryService) -> ToolHandler:
@@ -324,6 +394,12 @@ async def _run_memory_call[ResultT](call: Callable[[], ResultT]) -> ResultT:
             ToolErrorCode.STATE_UNAVAILABLE,
             "Local memory cannot be accessed safely.",
             retryable=False,
+        ) from error
+
+    except (MemoryDocumentInvalid, OSError) as error:
+        raise ExpectedToolFailure(
+            ToolErrorCode.STATE_UNAVAILABLE,
+            "Cannot read or change local memory. Check your local memory files.",
         ) from error
 
 

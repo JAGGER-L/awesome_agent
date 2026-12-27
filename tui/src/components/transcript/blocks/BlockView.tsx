@@ -73,6 +73,8 @@ export function BlockView({
       return (
         <ChangeSummary
           changes={block.changes}
+          lifecycle={block.lifecycle}
+          {...(block.audit_missing ? { unlinkedId: block.change_set_id } : {})}
           expanded={detailsExpanded}
           width={width}
         />

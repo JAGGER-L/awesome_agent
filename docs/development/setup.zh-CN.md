@@ -142,8 +142,9 @@ npm ci --prefix tui
 
 ### Node 被拒绝
 
-使用 Node 22.23.1 或更新的兼容版本。`awesome-dev` 检查主版本 22 或更高，而 package
-engine 与 CI 提供更严格的受支持 baseline。
+在同一终端执行 `node --version`。`awesome-dev` 和 TUI 都要求 Node 稳定版
+22.23.1 或更高，与包声明的最低版本一致。安装器会核验私有运行时是否与固定版本
+完全一致。更换 Node 后，打开新终端再次检查。
 
 ### TUI build 在版本检查中失败
 

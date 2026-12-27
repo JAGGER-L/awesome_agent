@@ -25,6 +25,14 @@ export interface HeadlessRunIntent {
   readonly allowNetwork: boolean;
 }
 
+export type TrustCommandIntent =
+  | { readonly kind: "trust"; readonly action: "status" }
+  | {
+      readonly kind: "trust";
+      readonly action: "revoke";
+      readonly workspaceKey: string;
+    };
+
 export type SkillCommandIntent =
   | { readonly kind: "skills"; readonly action: "list" }
   | {
@@ -47,11 +55,14 @@ export type CliMetaIntent =
 export type CliIntent =
   | LaunchIntent
   | HeadlessRunIntent
+  | TrustCommandIntent
   | SkillCommandIntent
   | CliMetaIntent;
 
 export const CLI_HELP = `Usage: awesome [--continue | --resume [thread_id]]
        awesome run <prompt> [--new | --thread <id>] [options]
+       awesome trust status
+       awesome trust revoke <workspace_key>
        awesome skills list
        awesome skills install <local-directory-or-zip> [--replace]
        awesome skills remove <name> [--yes]
@@ -66,10 +77,15 @@ Headless run options:
   --new                  Create a new thread (default)
   --thread <id>          Run in the selected existing thread
   --format <text|json>   Select final output format (default: text)
-  --trust-workspace      Trust this workspace for the current startup flow
+  --trust-workspace      Persist trust for this canonical path across sessions
   --permission-mode <request_approval|accept_edits|full_access>
                          Select the process-local permission mode
   --allow-network        Declare network intent for this process only
+
+Workspace trust:
+  status                 Show the current canonical path, key and saved trust
+  revoke <workspace_key> Remove trust here only. Close active sessions first.
+                         History, credentials and extension settings remain.
 
 Skill management:
   list                   List installed User Skills
@@ -109,11 +125,32 @@ export function parseCliIntent(argv: readonly string[]): CliIntent {
     return { kind: "continue" };
   }
   if (argv[0] === "run") return parseHeadlessRunIntent(argv.slice(1));
+  if (argv[0] === "trust") {
+    if (argv.length === 2 && argv[1] === "status")
+      return { kind: "trust", action: "status" };
+    const key = argv[2];
+    if (
+      argv.length === 3 &&
+      argv[1] === "revoke" &&
+      key?.length === 35 &&
+      /^ws_[a-f0-9]{32}$/u.test(key)
+    ) {
+      return { kind: "trust", action: "revoke", workspaceKey: key };
+    }
+    throw invalidArguments();
+  }
   if (argv[0] === "skills") return parseSkillCommandIntent(argv.slice(1));
   if (argv[0] === "--resume") {
     if (argv.length === 1) return { kind: "resume-picker" };
-    if (argv.length === 2 && argv[1]) {
-      return { kind: "resume", threadId: argv[1] };
+    const threadId = argv[1];
+    if (
+      argv.length === 2 &&
+      threadId !== undefined &&
+      threadId.trim().length > 0 &&
+      !threadId.trimStart().startsWith("-") &&
+      Array.from(threadId).length <= MAX_THREAD_ID_LENGTH
+    ) {
+      return { kind: "resume", threadId };
     }
   }
   throw new LaunchArgumentError(CLI_HELP.trimEnd());
@@ -125,6 +162,7 @@ export function parseLaunchIntent(argv: readonly string[]): LaunchIntent {
     intent.kind === "help" ||
     intent.kind === "version" ||
     intent.kind === "run" ||
+    intent.kind === "trust" ||
     intent.kind === "skills"
   ) {
     throw new LaunchArgumentError(CLI_HELP.trimEnd());

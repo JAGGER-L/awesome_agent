@@ -55,6 +55,7 @@ async def managed_gateway_factory(
                 api_key=deepseek_key,
                 base_url=DEEPSEEK_OFFICIAL_BASE_URL,
                 timeout=timeout_seconds,
+                max_retries=0,
             )
             resources.push_async_callback(deepseek_client.close)
             clients["deepseek"] = deepseek_client
@@ -64,6 +65,7 @@ async def managed_gateway_factory(
                 api_key=kimi_key,
                 base_url=KIMI_OFFICIAL_BASE_URLS[application.providers.kimi_region],
                 timeout=timeout_seconds,
+                max_retries=0,
             )
             resources.push_async_callback(kimi_client.close)
             clients["kimi"] = kimi_client

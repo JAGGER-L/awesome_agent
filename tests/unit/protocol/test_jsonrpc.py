@@ -39,6 +39,8 @@ from awesome_agent.application.contracts import (
     ThreadReadResult,
     ThreadSearchQuery,
     WorkspacePresentation,
+    WorkspaceTrustRequest,
+    WorkspaceTrustResult,
 )
 from awesome_agent.application.middleware import ApplicationOperation
 from awesome_agent.config import CredentialSource, SecretStatus
@@ -95,6 +97,19 @@ class Facade:
                 model_catalog=MODEL_CATALOG,
                 configuration_valid=True,
                 secret_status=SecretStatus(),
+            )
+        )
+
+    async def workspace_trust(
+        self, request: WorkspaceTrustRequest
+    ) -> ApplicationResult[WorkspaceTrustResult]:
+        self.calls.append(("workspace.trust", request))
+        return ApplicationResult.success(
+            WorkspaceTrustResult(
+                workspace_key="ws_" + "a" * 32,
+                canonical_path="C:\\workspace",
+                trusted=False,
+                revoked=False,
             )
         )
 
@@ -218,6 +233,7 @@ class Facade:
 def test_dispatcher_exposes_exact_protocol_v5_method_table() -> None:
     assert set(JsonRpcDispatcher(Facade()).methods) == {
         "initialize",
+        "workspace.trust",
         "skill.list",
         "skill.install",
         "skill.remove",
@@ -240,6 +256,12 @@ def test_dispatcher_exposes_exact_protocol_v5_method_table() -> None:
     ("method", "params", "call"),
     [
         ("initialize", INITIALIZE_PARAMS, "initialize"),
+        ("workspace.trust", {"action": "status"}, "workspace.trust"),
+        (
+            "workspace.trust",
+            {"action": "revoke", "workspace_key": "ws_" + "a" * 32},
+            "workspace.trust",
+        ),
         ("skill.list", {}, "skill.list"),
         (
             "skill.install",
@@ -316,6 +338,11 @@ async def test_closed_method_table_dispatches_typed_params(
 @pytest.mark.parametrize(
     ("method", "params"),
     [
+        ("workspace.trust", {"action": "status", "workspace_key": None}),
+        ("workspace.trust", {"action": "status", "path": "."}),
+        ("workspace.trust", {"action": "revoke"}),
+        ("workspace.trust", {"action": "revoke", "workspace_key": "ws_a"}),
+        ("workspace.trust", {"action": "accept"}),
         ("skill.list", {"extra": True}),
         ("skill.install", {}),
         ("skill.install", {"source_path": "review", "replace": 1}),
@@ -327,7 +354,7 @@ async def test_closed_method_table_dispatches_typed_params(
         ("skill.remove", {"name": "review", "extra": True}),
     ],
 )
-async def test_skill_management_params_are_strict_and_closed(
+async def test_preinitialize_params_are_strict_and_closed(
     method: str,
     params: dict[str, object],
 ) -> None:

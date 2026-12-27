@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from awesome_agent.core.citations import CitationAllocator
 from awesome_agent.core.events import EventEmitter
+from awesome_agent.core.skill_names import is_skill_name
 from awesome_agent.core.tools.contracts import (
     ToolActivityWriter,
     ToolErrorCode,
@@ -60,16 +61,18 @@ class ToolResourceGrant(BaseModel):
 
 
 class CapabilityQuotaLedger:
-    """Synchronous per-context capability quotas with readable usage deltas."""
+    """Per-context quotas, optionally committed before dispatching an effect."""
 
-    __slots__ = ("_limits", "_used_counts")
+    __slots__ = ("_limits", "_reserve", "_used_counts")
 
     def __init__(
         self,
         limits: Mapping[str, int] | None = None,
         *,
         used_counts: Mapping[str, int] | None = None,
+        reserve: Callable[[str, int], Awaitable[bool]] | None = None,
     ) -> None:
+        self._reserve = reserve
         self._limits = self._validated_counts(limits or {}, label="limit")
         self._used_counts = self._validated_counts(
             used_counts or {},
@@ -107,9 +110,15 @@ class CapabilityQuotaLedger:
                 metadata={"capability": capability},
             )
 
-    def consume(self, capability: str, amount: int = 1) -> int:
+    async def consume(self, capability: str, amount: int = 1) -> int:
         self.require_remaining(capability, amount)
         used = self.used(capability) + amount
+        if self._reserve is not None and not await self._reserve(capability, used):
+            raise ExpectedToolFailure(
+                ToolErrorCode.WEB_REQUEST_BUDGET_EXHAUSTED,
+                "The web request could not reserve a new budget unit.",
+                metadata={"capability": capability},
+            )
         self._used_counts[capability] = used
         return used
 
@@ -162,13 +171,7 @@ class ToolExecutionContext:
             raise ValueError("direct tool execution forbids turn_id")
         if not isinstance(self.skill_mode, str):
             raise ValueError("skill_mode must be a string")
-        if (
-            re.fullmatch(
-                r"(?:auto|off|direct|[a-z][a-z0-9-]{0,63})",
-                self.skill_mode,
-            )
-            is None
-        ):
+        if not is_skill_name(self.skill_mode):
             raise ValueError("skill_mode is invalid")
         if not isinstance(self.resource_grants, tuple):
             raise ValueError("resource grants must be an immutable tuple")

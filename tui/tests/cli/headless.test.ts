@@ -27,6 +27,18 @@ describe("runHeadless", () => {
     ]);
   });
 
+  it.each([
+    "text",
+    "json",
+  ] as const)("rejects contradictory terminal facts in %s", async (format) => {
+    const values = fixture({ reason: "model_timeout" });
+    await expect(
+      runHeadless(values.surface, runIntent({ format }), values.io),
+    ).resolves.toBe(1);
+    expect(values.stdout).toEqual([]);
+    expect(values.stderr.join("")).toContain("model_timeout");
+  });
+
   it("emits one versioned JSON document", async () => {
     const values = fixture();
 
@@ -60,7 +72,7 @@ describe("runHeadless", () => {
       runHeadless(
         values.surface,
         runIntent({
-          target: { kind: "thread", threadId: "thread_existing" },
+          target: { kind: "thread", threadId: "thread_1" },
         }),
         values.io,
       ),
@@ -68,8 +80,42 @@ describe("runHeadless", () => {
 
     expect(values.commands[0]).toEqual({
       name: "resume",
-      arguments: ["thread_existing"],
+      arguments: ["thread_1"],
     });
+  });
+
+  it.each([
+    ["missing", 1],
+    ["unique", 1],
+    ["ambiguous", 3],
+    ["other_selection", 1],
+    ["changed_selection", 1],
+  ] as const)("does not authorize or submit for a %s selection", async (selection, exit) => {
+    const values = fixture({ selection });
+    const threadId = selection.endsWith("_selection")
+      ? "thread_1"
+      : "thread_01234567";
+    await expect(
+      runHeadless(
+        values.surface,
+        runIntent({
+          target: { kind: "thread", threadId },
+          ...(selection === "changed_selection"
+            ? {}
+            : { permissionMode: "full_access" as const }),
+        }),
+        values.io,
+      ),
+    ).resolves.toBe(exit);
+    expect(values.stdout).toEqual([]);
+    expect(values.commands).toEqual([
+      { name: "resume", arguments: [threadId] },
+    ]);
+    expect(values.interactions).toEqual([]);
+    expect(values.methods).not.toContain("turn.submit");
+    expect(values.stderr.join("")).toContain(
+      exit === 3 ? "selection" : "Thread",
+    );
   });
 
   it("returns exit 3 without submitting when Workspace trust is unresolved", async () => {
@@ -148,6 +194,20 @@ describe("runHeadless", () => {
     expect(values.methods.at(-1)).toBe("operation.cancel");
   });
 
+  it("never auto-approves or prints private memory changes in headless mode", async () => {
+    const values = fixture({ terminal: "memory" });
+    await expect(
+      runHeadless(
+        values.surface,
+        runIntent({ allowNetwork: true, format: "json" }),
+        values.io,
+      ),
+    ).resolves.toBe(3);
+    expect(values.interactions).toEqual([]);
+    expect(values.cancellations).toEqual(["operation_1"]);
+    expect(values.stdout).toEqual([]);
+    expect(values.stderr.join("")).not.toContain("private preference");
+  });
   it("uses --allow-network only for an exact network.read approval", async () => {
     const values = fixture({ terminal: "network" });
 
@@ -343,13 +403,16 @@ type TerminalMode =
   | "network"
   | "network_twice"
   | "network_mismatch"
+  | "memory"
   | "pending";
 type SubmissionMode = "immediate" | "pending";
 type CancelMode = "accepted" | "rejected" | "wrong_id" | "pending";
 
 function fixture({
+  selection = "exact",
   startup = "ready",
   terminal = "completed",
+  reason = "stop",
   fullAccessConfirmation = false,
   startupFailure = false,
   startupPendingInteraction = false,
@@ -357,8 +420,16 @@ function fixture({
   submission = "immediate",
   cancelResult = "accepted",
 }: {
+  readonly selection?:
+    | "exact"
+    | "missing"
+    | "unique"
+    | "ambiguous"
+    | "other_selection"
+    | "changed_selection";
   readonly startup?: StartupMode;
   readonly terminal?: TerminalMode;
+  readonly reason?: string;
   readonly fullAccessConfirmation?: boolean;
   readonly startupFailure?: boolean;
   readonly startupPendingInteraction?: boolean;
@@ -411,6 +482,12 @@ function fixture({
         }
         return ok({ status: "ready" });
       case "application.getState":
+        if (selection === "changed_selection" && commands.length > 0) {
+          return ok({
+            ...applicationState(permission),
+            current_thread_id: "thread_2",
+          });
+        }
         return ok(
           applicationState(
             permission,
@@ -446,13 +523,35 @@ function fixture({
             message: "Resolve recovery first.",
           });
         }
+        if (selection === "ambiguous") {
+          return ok({
+            kind: "interaction",
+            interaction: { kind: "selection" },
+          });
+        }
+        if (selection === "missing") {
+          return ok({
+            kind: "error",
+            code: "thread_not_found",
+            message: "Thread not found.",
+          });
+        }
+        const page = threadPage("in_progress");
+        if (selection === "unique")
+          page.view.thread.id = "thread_0123456789abcdef";
         return ok({
           kind: "result",
           payload: {
             kind: "thread_transition",
             transition: {
-              application: applicationState(permission),
-              thread: threadPage("in_progress"),
+              application: {
+                ...applicationState(permission),
+                current_thread_id:
+                  selection === "other_selection"
+                    ? "thread_2"
+                    : page.view.thread.id,
+              },
+              thread: page,
             },
           },
         });
@@ -509,7 +608,22 @@ function fixture({
       case "turn.submit":
         resolveTurnSubmitted();
         if (submission === "pending") await submissionReleased;
-        if (terminal === "interaction") {
+        if (terminal === "memory") {
+          setState({
+            active_operation: { id: "operation_1", status: "active" },
+            pending_interaction: {
+              ...networkInteraction("interaction_memory"),
+              prompt: "Local memory?",
+              target: "private preference",
+              operation: "add",
+              capability: "memory.write",
+              choices: [
+                { decision: "deny", label: "Deny" },
+                { decision: "allow_once", label: "Allow once" },
+              ],
+            },
+          });
+        } else if (terminal === "interaction") {
           setState({
             pending_interaction: {
               interaction_id: "interaction_tool",
@@ -547,7 +661,9 @@ function fixture({
           client_message_id: "client_fixture",
         });
       case "thread.read":
-        return ok(threadPage(terminal === "failed" ? "failed" : "completed"));
+        return ok(
+          threadPage(terminal === "failed" ? "failed" : "completed", reason),
+        );
       case "operation.cancel":
         cancellations.push((params as { operation_id: string }).operation_id);
         if (cancelResult === "pending") {
@@ -672,7 +788,10 @@ function applicationState(
   };
 }
 
-function threadPage(status: "in_progress" | "completed" | "failed") {
+function threadPage(
+  status: "in_progress" | "completed" | "failed",
+  reason = "stop",
+) {
   const completed = status !== "in_progress";
   return {
     view: {
@@ -702,7 +821,7 @@ function threadPage(status: "in_progress" | "completed" | "failed") {
           ...(status === "completed"
             ? {
                 assistant_entry_id: "entry_assistant",
-                termination_reason: "stop",
+                termination_reason: reason,
               }
             : {}),
           ...(status === "failed" ? { error_code: "model_failed" } : {}),

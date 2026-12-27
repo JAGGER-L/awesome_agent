@@ -74,6 +74,9 @@ awesome
 并愿意让 Awesome 读取和操作其中内容时才选择 Yes。Awesome 默认使用 Request
 approval 模式；可通过 `/permissions` 查看或切换当前 Thread 的权限模式。
 
+信任会按规范目录路径跨会话保存，使用 `--trust-workspace` 授权也一样。
+在该目录运行 `awesome trust status` 可核对路径并取得对应的撤权命令。
+
 信任后，Awesome 会把根目录中普通的 `AGENTS.md` 读取一次，作为本次会话的项目
 指令快照。使用链接、非 UTF-8、二进制、读取时变化或超限的文件会被整份忽略，
 并在 Welcome、状态栏和 `/doctor` 中持续显示警告。
@@ -149,7 +152,7 @@ checkpoint、Tool activity 或 ChangeSet。retry 也不会重放旧工具调用�
 
 只信任你了解的项目，保留修改前先检查 `/diff`。只通过 Awesome 的
 `/model` 或 `/auth` 遮罩输入流程输入凭据。Full access 仅对当前 Thread 有效，
-只提升内置本地能力，且不会绕过硬性安全拒绝；MCP 和未知扩展能力仍会逐次询问。
+只提升内置本地能力，且不会绕过硬性安全拒绝。Agent 修改本地 Memory、MCP 调用及未知扩展能力仍会逐次询问。
 任何权限模式都不提供操作系统沙箱，命令 circuit breaker 只用于拦截可识别的误操作，
 不能识别任意恶意混淆。受控的 Workspace 文件操作会绑定已检查的目录与文件身份，
 且不会沿链接或 reparse point 访问外部目标。递归清单会拒绝嵌套 reparse 目录，

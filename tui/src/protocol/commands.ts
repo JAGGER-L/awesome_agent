@@ -276,6 +276,26 @@ const commandPayloadBaseSchema = z.discriminatedUnion("kind", [
     budget_tokens: safeIntegerSchema.min(1),
   }),
   z.strictObject({
+    kind: z.literal("context_details"),
+    current_input_limit: safeIntegerSchema.min(1).nullable().optional(),
+    snapshot_turn_id: boundedText(1, 128).nullable().optional(),
+    snapshot_input_limit: safeIntegerSchema.min(1).nullable().optional(),
+    snapshot_estimated_tokens: safeIntegerSchema.min(0),
+    omitted_history_entries: safeIntegerSchema.min(0).nullable().optional(),
+    summary_through: safeIntegerSchema.min(1).nullable().optional(),
+    truncated_sources: safeIntegerSchema.min(0),
+    file_count: safeIntegerSchema.min(0),
+    files: z
+      .array(
+        z.strictObject({
+          path: boundedText(1, 160),
+          estimated_tokens: safeIntegerSchema.min(0),
+          truncated: z.boolean(),
+        }),
+      )
+      .max(8),
+  }),
+  z.strictObject({
     kind: z.literal("compact"),
     old_covered_entry_sequence: safeIntegerSchema.min(0),
     new_covered_entry_sequence: safeIntegerSchema.min(0),

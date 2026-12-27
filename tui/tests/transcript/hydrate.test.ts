@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MethodValue } from "../../src/protocol/index.js";
+import { historyRows, isEarlierPage } from "../../src/transcript/history.js";
 import { hydrateThreadPage } from "../../src/transcript/hydrate.js";
 
 function page(): MethodValue["thread.read"] {
@@ -108,6 +109,66 @@ function page(): MethodValue["thread.read"] {
 }
 
 describe("hydrateThreadPage", () => {
+  it("renders each split turn's activity only once, escaping terminal controls and wrapping CJK", () => {
+    const p = page();
+    const [user, answer] = p.view.entries;
+    if (!user || !answer) throw new Error("test requires a complete turn");
+    p.view.entries = [answer];
+    const response = historyRows(p, 72);
+    p.view.entries = [{ ...user, content: "一二三四\n\u001b[2J" }];
+    const prompt = historyRows(p, 6);
+    const all = [...prompt, ...response].join("\n");
+    expect(all.match(/read_file/g)).toHaveLength(1);
+    expect(all.match(/change_1/g)).toHaveLength(1);
+    expect(prompt).toEqual(["You · ", "一二三", "四", "\\u001b", "[2J"]);
+  });
+  it("rejects cross-thread, overlapping and non-progressing pages", () => {
+    const p = page();
+    p.next_before_sequence = 1;
+    expect(isEarlierPage(p, "thread_1", "ws_1", 4)).toBe(true);
+    expect(isEarlierPage(p, "thread_1", "ws_2", 4)).toBe(false);
+    expect(isEarlierPage(p, "thread_2", "ws_1", 4)).toBe(false);
+    expect(isEarlierPage(p, "thread_1", "ws_1", 3)).toBe(false);
+    expect(
+      isEarlierPage({ ...p, next_before_sequence: 4 }, "thread_1", "ws_1", 4),
+    ).toBe(false);
+    p.view.entries.reverse();
+    expect(isEarlierPage(p, "thread_1", "ws_1", 4)).toBe(false);
+  });
+  it("separates earlier entries from recorded summary coverage on every branch", () => {
+    const branch = page();
+    branch.view.thread.lineage = {
+      kind: "fork",
+      source_thread_id: "thread_parent",
+      source_turn_id: "turn_source",
+    };
+    const collapsed = hydrateThreadPage(branch).blocks[0];
+    expect(collapsed).toMatchObject({
+      kind: "omitted_history",
+      message: expect.stringContaining("Earlier entries"),
+    });
+    expect(JSON.stringify(collapsed)).not.toMatch(
+      /summary|available to Agent/i,
+    );
+    branch.view.summary = {
+      thread_id: "thread_1",
+      content: "not shown",
+      content_hash: "a".repeat(64),
+      covered_entry_sequence: 2,
+      covered_turn_count: 1,
+      estimated_tokens: 10,
+      provider: "deepseek",
+      model: "deepseek/deepseek-v4-flash",
+      updated_at: "2026-07-11T08:00:00Z",
+    };
+    const partial = hydrateThreadPage(branch).blocks[0];
+    expect(partial).toMatchObject({
+      message: expect.stringContaining("summary through #2"),
+    });
+    expect(JSON.stringify(partial)).not.toMatch(
+      /not shown|available to Agent/i,
+    );
+  });
   it("projects one bounded durable page in deterministic order", () => {
     const projection = hydrateThreadPage(page());
     expect(projection.blocks.map((block) => block.kind)).toEqual([

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
 from typing import Any, cast
 
+import httpx
 import pytest
 from openai import AsyncOpenAI
 from pydantic import SecretStr
@@ -14,6 +17,16 @@ from awesome_agent.config import (
     ProviderConfig,
     SecretStatus,
     SecretValues,
+)
+from awesome_agent.modeling import (
+    ModelRequest,
+    ProviderId,
+    ProviderRetrying,
+    SelectedModel,
+    TextDelta,
+    TurnCompleted,
+    TurnFailed,
+    UserMessage,
 )
 from awesome_agent.providers import managed_gateway_factory
 
@@ -54,6 +67,115 @@ def _secrets() -> SecretValues:
     )
 
 
+class _InterruptedStream(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield b'data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n'
+        raise httpx.ReadError("disconnected")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "model"),
+    [("deepseek", "deepseek/deepseek-v4-flash"), ("kimi", "kimi/kimi-k2.6")],
+)
+@pytest.mark.parametrize(
+    ("scenario", "limit"),
+    [
+        ("limited", 0),
+        ("limited", 1),
+        ("limited", 2),
+        ("timeout", 2),
+        ("server", 1),
+        ("success", 2),
+        ("interrupt", 2),
+        ("cancel", 2),
+        ("long_wait", 2),
+    ],
+)
+async def test_managed_transport_attempts_follow_the_gateway_budget(
+    provider: ProviderId,
+    model: str,
+    scenario: str,
+    limit: int,
+) -> None:
+    attempts = 0
+    waits: list[float] = []
+
+    async def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if scenario == "timeout":
+            raise httpx.ReadTimeout("timed out", request=request)
+        if scenario == "interrupt":
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                stream=_InterruptedStream(),
+            )
+        if scenario == "success" and attempts == 3:
+            return httpx.Response(
+                200,
+                headers={"Content-Type": "text/event-stream"},
+                content=(
+                    b'data: {"choices":[{"index":0,"delta":{"content":"done"},'
+                    b'"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+                ),
+            )
+        headers = (
+            {"retry-after-ms": "1"}
+            if scenario == "limited"
+            else {"retry-after": "60" if scenario == "long_wait" else "2"}
+        )
+        return httpx.Response(
+            503 if scenario == "server" else 429,
+            headers=headers,
+            json={"error": {"message": "fixture"}},
+        )
+
+    def client(**kwargs: Any) -> AsyncOpenAI:
+        return AsyncOpenAI(
+            **kwargs,
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)),
+        )
+
+    async def pause(delay: float) -> None:
+        waits.append(delay)
+        if scenario == "cancel":
+            raise asyncio.CancelledError
+
+    application = _application().model_copy(
+        update={"budgets": BudgetConfig(provider_retries=limit)}
+    )
+    selected = SelectedModel(provider=provider, model=model)
+    request = ModelRequest(
+        messages=(UserMessage(content="test"),), thinking_enabled=False
+    )
+    async with managed_gateway_factory(
+        application, _secrets(), client_factory=client
+    ) as build:
+        gateway = build(provider, model)
+        gateway._sleeper = pause
+        if scenario == "cancel":
+            with pytest.raises(asyncio.CancelledError):
+                await gateway.complete(selected, request)
+            assert attempts == 1 and waits == [2]
+            return
+        events = [event async for event in gateway.stream(selected, request)]
+    announced = [event for event in events if isinstance(event, ProviderRetrying)]
+    assert attempts == (1 if scenario in {"interrupt", "long_wait"} else limit + 1)
+    assert attempts == 1 + len(announced) == 1 + len(waits)
+    if scenario == "success":
+        assert isinstance(events[-1], TurnCompleted)
+        assert events[-1].turn.usage.provider_retries == 2
+        assert waits == [2, 2]
+    else:
+        assert isinstance(events[-1], TurnFailed)
+        if scenario == "interrupt":
+            assert any(isinstance(event, TextDelta) for event in events)
+        if scenario == "server":
+            assert waits == [2]
+
+
 @pytest.mark.asyncio
 async def test_managed_factory_reuses_candidate_clients_and_closes_in_reverse() -> None:
     created: list[tuple[dict[str, object], _TrackingClient]] = []
@@ -86,6 +208,7 @@ async def test_managed_factory_reuses_candidate_clients_and_closes_in_reverse() 
         assert all(client.close_calls == 0 for _, client in created)
 
     assert [kwargs["timeout"] for kwargs, _ in created] == [60.0, 60.0]
+    assert [kwargs["max_retries"] for kwargs, _ in created] == [0, 0]
     assert [str(kwargs["base_url"]) for kwargs, _ in created] == [
         "https://api.deepseek.com",
         "https://api.moonshot.cn/v1",

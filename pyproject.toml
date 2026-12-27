@@ -55,6 +55,10 @@ artifacts = ["src/awesome_agent/extensions/skills/bundled/**"]
 path = "VERSION"
 pattern = "^(?P<version>[0-9]+\\.[0-9]+\\.[0-9]+)$"
 
+[tool.uv]
+# Hatch reads the version from this file when building editable metadata.
+cache-keys = [{ file = "pyproject.toml" }, { file = "VERSION" }]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 88
