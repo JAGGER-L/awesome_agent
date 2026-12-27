@@ -338,7 +338,10 @@ tradeoffs, and source/test maps.
 
 ## Documentation validation
 
-Run repository and site contracts:
+Use Node.js 24 for the site checks to match CI. The site requires Node.js
+22.23.4 or newer for Astro. The TUI still supports Node.js 22.23.1.
+
+Run the repository and site checks in order.
 
 ```powershell
 git diff --check

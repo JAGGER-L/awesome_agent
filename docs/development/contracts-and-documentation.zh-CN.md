@@ -289,7 +289,10 @@ Starlight 渲染生成文件，因此其默认 Git lookup 无法恢复规范 Mar
 
 ## 文档验证
 
-运行仓库和站点契约：
+建议使用与 CI 一致的 Node.js 24 检查站点。站点使用的 Astro 要求 Node.js 22.23.4
+或更高版本。TUI 仍支持 Node.js 22.23.1。
+
+按顺序运行仓库和站点检查。
 
 ```powershell
 git diff --check
