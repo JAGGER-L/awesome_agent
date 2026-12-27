@@ -158,7 +158,13 @@ export function presentCommandPayload(
               ? { changeSetId: payload.change_set_id }
               : {}),
           }
-        : { kind: "empty", title, message: "No workspace changes" };
+        : {
+            kind: "empty",
+            title: payload.change_set_id
+              ? `${title} · ${payload.change_set_id}`
+              : title,
+            message: "No recorded file changes in this selection",
+          };
     case "change":
       return {
         kind: "change",

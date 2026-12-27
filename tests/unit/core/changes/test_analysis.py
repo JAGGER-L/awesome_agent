@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -187,6 +188,110 @@ async def test_analysis_returns_text_counts_and_the_same_unified_diff(
     assert "-    return 0" in analysis.diff
     assert "+    return 3.14 * r * r" in analysis.diff
     assert await operations.diff(change_set.id) == analysis.diff
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "additions", "deletions", "label"),
+    [
+        (
+            b"same\n" * 2400,
+            b"same\n" * 1200 + b"changed\n" + b"same\n" * 1199,
+            1,
+            1,
+            "+changed",
+        ),
+        (b"before", b"after", 1, 1, "\\ No newline at end of file"),
+        (b"one\ntwo\n", b"one\ntwo", 1, 1, "\\ No newline at end of file"),
+        (b"a\n" * 1500, b"b\n" * 1500, 1500, 1500, "File-level replacement"),
+        (b"x", b"y" * 60_000, 1, 1, "Diff truncated"),
+        (b"old\n", b"\n" * 100_000, 100_000, 1, "File-level replacement"),
+        (b"", b"new\n", 1, 0, "@@ -0,0 +1 @@"),
+        (b"old\n", b"", 0, 1, "@@ -1 +0,0 @@"),
+        (
+            b"old\n" + b"a\n" * 15 + b"last\n",
+            b"new\n" + b"a\n" * 15 + b"end\n",
+            2,
+            2,
+            "+end",
+        ),
+    ],
+    ids=[
+        "repeated",
+        "no-eol",
+        "final-eol",
+        "budget",
+        "long-line",
+        "many-lines",
+        "create",
+        "empty",
+        "multiple",
+    ],
+)
+async def test_bounded_review_uses_one_edit_sequence(
+    analysis_fixture: tuple[
+        ChangeAnalyzer,
+        ChangeOperations,
+        SQLiteChangeSetStore,
+        FileChangeBlobStore,
+        Path,
+    ],
+    before: bytes,
+    after: bytes,
+    additions: int,
+    deletions: int,
+    label: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    analyzer, _, store, blobs, workspace = analysis_fixture
+    change_set = ChangeSet(
+        id="change_review",
+        session_id="session_1",
+        turn_id="turn_1",
+        workspace_key=resolve_workspace(workspace).key,
+        lifecycle=ChangeLifecycle.APPLIED,
+        reversibility=ChangeReversibility.FULL,
+        files=[
+            _stored_change(
+                path="report.txt",
+                kind=FileChangeKind.UPDATED,
+                node_type=FileNodeType.FILE,
+                before=before,
+                after=after,
+                blobs=blobs,
+            )
+        ],
+        created_at=datetime.now(UTC),
+        sealed_at=datetime.now(UTC),
+    )
+    await store.save(change_set)
+    threads: set[int] = set()
+    read = blobs.get
+
+    def observe(digest: str) -> bytes:
+        threads.add(threading.get_ident())
+        return read(digest)
+
+    monkeypatch.setattr(blobs, "get", observe)
+    analysis = await analyzer.analyze(change_set.id)
+    [delta] = analysis.changes
+    assert isinstance(delta, TextFileChange)
+    assert (delta.additions, delta.deletions) == (additions, deletions)
+    assert label in analysis.diff
+    assert len(analysis.diff) <= 30_000
+    if label not in {"Diff truncated", "File-level replacement"}:
+        lines = analysis.diff.splitlines()
+        assert (
+            sum(line.startswith("+") and not line.startswith("+++") for line in lines)
+            == additions
+        )
+        assert (
+            sum(line.startswith("-") and not line.startswith("---") for line in lines)
+            == deletions
+        )
+        if label.startswith("\\"):
+            assert "-" + before.decode().splitlines()[-1] + "\n" in analysis.diff
+    assert await analyzer.summarize(change_set.id) == analysis.changes
+    assert threads and threading.get_ident() not in threads
 
 
 async def test_analysis_classifies_binary_directory_and_symlink(

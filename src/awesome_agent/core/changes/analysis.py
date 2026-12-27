@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import difflib
+import asyncio
 import hashlib
 from pathlib import Path
 from typing import Annotated, Literal
@@ -21,9 +21,8 @@ from awesome_agent.core.changes.models import (
     FileNodeType,
 )
 from awesome_agent.core.changes.ports import ChangeBlobStore, ChangeSetStore
+from awesome_agent.core.changes.text_diff import MAX_DIFF_CHARS, DiffPreview
 from awesome_agent.core.workspace import WorkspaceIdentity
-
-MAX_DIFF_CHARS = 30_000
 
 
 class TextFileChange(BaseModel):
@@ -207,11 +206,21 @@ class ChangeAnalyzer:
         return NodeSnapshot(node_type, content, mode)
 
     async def analyze(self, change_set_id: str) -> ChangeAnalysis:
-        change_set = await self._get(change_set_id)
+        return await asyncio.to_thread(
+            self._analyze, await self._get(change_set_id), render=True
+        )
+
+    async def summarize(self, change_set_id: str) -> tuple[ChangeDelta, ...]:
+        analysis = await asyncio.to_thread(
+            self._analyze, await self._get(change_set_id), render=False
+        )
+        return analysis.changes
+
+    def _analyze(self, change_set: ChangeSet, *, render: bool) -> ChangeAnalysis:
         broken = _discontinuous_paths(change_set.files)
-        diff_parts: list[str] = []
-        if broken:
-            diff_parts.append(
+        preview = DiffPreview(render=render)
+        if broken and render:
+            preview.write(
                 "Discontinuous history. Undo and redo blocked. Separate edits for: "
                 + ", ".join(sorted(broken))
                 + "\n"
@@ -243,36 +252,28 @@ class ChangeAnalyzer:
                 deltas.append(
                     DirectoryChange(path=change.path, change_kind=change.kind)
                 )
-                diff_parts.append(
+                preview.write(
                     f"Directory change: {change.path} ({change.kind.value})\n"
                 )
                 continue
             if display_node_type is FileNodeType.SYMLINK:
                 deltas.append(SymlinkChange(path=change.path, change_kind=change.kind))
-                diff_parts.append(
-                    f"Symlink change: {change.path} ({change.kind.value})\n"
-                )
+                preview.write(f"Symlink change: {change.path} ({change.kind.value})\n")
                 continue
 
             if b"\x00" in before_content or b"\x00" in after_content:
                 self._append_binary(change, before_content, after_content, deltas)
-                diff_parts.append(
-                    _binary_diff(change.path, before_content, after_content)
-                )
+                preview.write(_binary_diff(change.path, before_content, after_content))
                 continue
             try:
-                before_text = before_content.decode("utf-8")
-                after_text = after_content.decode("utf-8")
+                additions, deletions = preview.compare(
+                    change.path, before_content, after_content
+                )
             except UnicodeDecodeError:
                 self._append_binary(change, before_content, after_content, deltas)
-                diff_parts.append(
-                    _binary_diff(change.path, before_content, after_content)
-                )
+                preview.write(_binary_diff(change.path, before_content, after_content))
                 continue
 
-            before_lines = before_text.splitlines(keepends=True)
-            after_lines = after_text.splitlines(keepends=True)
-            additions, deletions = _line_counts(before_lines, after_lines)
             deltas.append(
                 TextFileChange(
                     path=change.path,
@@ -281,16 +282,8 @@ class ChangeAnalyzer:
                     deletions=deletions,
                 )
             )
-            diff_parts.extend(
-                difflib.unified_diff(
-                    before_lines,
-                    after_lines,
-                    fromfile=f"a/{change.path}",
-                    tofile=f"b/{change.path}",
-                )
-            )
         return ChangeAnalysis(
-            diff="".join(diff_parts)[:MAX_DIFF_CHARS],
+            diff=preview.content(),
             changes=tuple(deltas),
         )
 
@@ -309,18 +302,6 @@ class ChangeAnalyzer:
                 after_bytes=len(after),
             )
         )
-
-
-def _line_counts(before: list[str], after: list[str]) -> tuple[int, int]:
-    additions = 0
-    deletions = 0
-    matcher = difflib.SequenceMatcher(a=before, b=after, autojunk=False)
-    for tag, before_start, before_end, after_start, after_end in matcher.get_opcodes():
-        if tag in {"replace", "delete"}:
-            deletions += before_end - before_start
-        if tag in {"replace", "insert"}:
-            additions += after_end - after_start
-    return additions, deletions
 
 
 def _binary_diff(path: str, before: bytes, after: bytes) -> str:

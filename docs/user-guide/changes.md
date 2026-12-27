@@ -19,10 +19,18 @@ older known record:
 /diff <change_set_id>
 ```
 
-Text files render as a bounded unified diff. Binary files show before/after
-byte counts; directory and symlink records show their node-type change. An
-empty result means there is no selected recorded file delta, not that an
-arbitrary shell command had no effect.
+The view compares the recorded before and after snapshots. It does not read
+the current working tree. Binary files show byte counts. Directory and symlink
+records show their node-type change. An empty result means the selected record
+contains no managed file changes. Shell effects may still exist.
+
+Text hunks and history counts use the same edits. A missing final newline is
+marked explicitly. The preview marks truncation at 30,000 characters. When
+both snapshots total more than 2 MiB or 20,000 lines, or the remaining
+comparison budget is insufficient, the preview marks a whole-file replacement
+and omits line detail. In that case the counts cover all removed and added
+lines, including identical lines. This affects presentation only. The stored
+snapshots used for restoration remain intact.
 
 ## What Is Reversible
 
@@ -64,9 +72,9 @@ next recorded mutation on that path is refused. Review the file before
 starting a new Turn. For older sets with a gap between edits, `/diff` shows
 separate edits and both undo and redo refuse the entire set.
 
-When a conflict is legitimate, do not force the old restore. Compare the
-current file with `/diff` and manually integrate the desired portion in a new
-Turn.
+When a conflict is legitimate, keep your edits. Read the current file
+separately, compare it with the recorded snapshots in `/diff` and manually
+integrate the desired portion in a new Turn.
 
 ## Redo an Undone Set
 

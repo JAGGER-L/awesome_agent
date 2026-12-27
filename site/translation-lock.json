@@ -234,8 +234,8 @@
     {
       "english_source": "docs/user-guide/changes.md",
       "chinese_source": "docs/user-guide/changes.zh-CN.md",
-      "english_sha256": "c18083980fbfab384854e83950fdb7c9b7abc808561c0a1a87957fe252541025",
-      "chinese_sha256": "75456b9c03d8c8c9346266d73517dbc0ca231f33406c2daa2ade11a720532898"
+      "english_sha256": "2f77f61bd2bc5c224934a16ae54cabc8447bfccac337138713bd8a0b35b8be90",
+      "chinese_sha256": "f6a80fd59bfb140479cc639399ecc06ce25e24fb6b1f62d01d831ff56edc0f55"
     },
     {
       "english_source": "docs/user-guide/commands.md",

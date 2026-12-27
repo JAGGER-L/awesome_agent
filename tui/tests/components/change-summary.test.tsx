@@ -75,6 +75,14 @@ describe("ChangeSummary", () => {
     ).toHaveLength(1);
   });
 
+  it("counts separate edits to the same path as segments", () => {
+    const frame = render(
+      <ChangeSummary changes={[textChange, textChange]} expanded width={80} />,
+    ).lastFrame();
+    expect(frame).toContain("2 segments · 1 path changed");
+    expect(frame?.match(/src\/main\.py/gu)).toHaveLength(2);
+  });
+
   it("keeps addition and deletion signs in plain terminal text", () => {
     const frame = render(
       <ChangeSummary changes={[textChange]} expanded width={60} />,

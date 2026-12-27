@@ -3580,8 +3580,8 @@ class _LocalApplicationBackend:
             change_set = await runtime.change_store.get(change_set_id)
             if change_set is None:
                 continue
-            analysis = await runtime.change_analyzer.analyze(change_set_id)
-            if not analysis.changes:
+            changes = await runtime.change_analyzer.summarize(change_set_id)
+            if not changes:
                 continue
             summaries.append(
                 ChangeSetSummary(
@@ -3589,7 +3589,7 @@ class _LocalApplicationBackend:
                     turn_id=change_set.turn_id,
                     operation_id=activity.operation_id,
                     lifecycle=change_set.lifecycle.value,
-                    changes=analysis.changes,
+                    changes=changes,
                     created_at=change_set.created_at,
                     sealed_at=change_set.sealed_at,
                 )
