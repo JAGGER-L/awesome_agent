@@ -25,6 +25,7 @@ from awesome_agent.application.command_results import (
     result,
 )
 from awesome_agent.application.commands import CommandIntent
+from awesome_agent.application.context_details import context_details
 from awesome_agent.context import (
     CompressionRequest,
     CompressionResult,
@@ -511,7 +512,9 @@ class ApplicationContextService:
             completed=False,
             attempted=result.attempted,
             usage=result.usage,
-            error_code=result.error_code,
+            error_code="nothing_to_compact"
+            if result.status is CompressionStatus.NOOP
+            else result.error_code,
         )
 
     async def rebalance(
@@ -615,8 +618,17 @@ class ApplicationContextService:
         *,
         thread_id: str,
     ) -> CommandOutcome:
+        if intent.arguments == ("details",):
+            view = await self._conversation.read_thread(thread_id)
+            return result(
+                context_details(
+                    view,
+                    configured=self._configured_total_tokens,
+                    model_limit=self._model_context_limit,
+                )
+            )
         if intent.arguments:
-            return error("invalid_arguments", "Usage: /context")
+            return error("invalid_arguments", "Usage: /context [details]")
         manifest = await self._conversation.latest_context_manifest(thread_id)
         totals = {
             name: 0 for name in ("instructions", "conversation", "files", "memory")
@@ -658,9 +670,11 @@ class ApplicationContextService:
         if compression.status is CompressionStatus.FAILED:
             return error(
                 compression.error_code or "compression_failed",
-                "Context compression failed.",
+                "Earlier history does not fit the input limit. No model call was made."
+                if not compression.attempted
+                else "The summary could not be saved. Coverage is unchanged.",
             )
-        after = (await self._conversation.read_thread(thread_id)).summary
+        after = compression.summary or before
         return result(
             CompactCommandPayload(
                 old_covered_entry_sequence=(
@@ -671,8 +685,9 @@ class ApplicationContextService:
                 ),
                 usage=UsageSummary(
                     **compression.usage.model_dump(mode="python"),
-                    model_calls=1,
-                    compressions=1,
+                    model_calls=int(compression.attempted)
+                    + compression.usage.provider_retries,
+                    compressions=int(compression.status is CompressionStatus.COMPLETED),
                 ),
             )
         )

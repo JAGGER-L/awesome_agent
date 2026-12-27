@@ -19,6 +19,7 @@ from awesome_agent.agent import (
 from awesome_agent.application.command_results import (
     CommandError,
     CommandResult,
+    CompactCommandPayload,
     ContextCommandPayload,
 )
 from awesome_agent.application.commands import CommandIntent, CommandName
@@ -59,6 +60,7 @@ from awesome_agent.modeling import (
     ModelRequest,
     ModelStreamEvent,
     ModelTurn,
+    ModelUsage,
     RetryPolicy,
     StopReason,
     ToolCall,
@@ -263,6 +265,21 @@ async def test_multi_turn_summary_direct_command_and_paths_are_bounded_and_froze
     assert isinstance(command, CommandResult)
     assert isinstance(command.payload, ContextCommandPayload)
     assert "before" not in command.model_dump_json()
+    details = await context_service.context_command(
+        CommandIntent(name=CommandName.CONTEXT, arguments=("details",)),
+        thread_id=thread.id,
+    )
+    assert isinstance(details, CommandResult)
+    payload = details.payload.model_dump(mode="json")
+    assert payload["kind"] == "context_details"
+    assert payload["snapshot_turn_id"] == turn.id
+    assert payload["snapshot_input_limit"] == payload["current_input_limit"] == 203162
+    assert payload["summary_through"] == 8
+    assert payload["omitted_history_entries"] == 0
+    assert payload["file_count"] == 2
+    assert [item["path"] for item in payload["files"]] == ["note.txt", "dir"]
+    assert "before" not in details.model_dump_json()
+    assert "child" not in details.model_dump_json()
     invalid = await context_service.context_command(
         CommandIntent(name=CommandName.CONTEXT, arguments=("extra",)),
         thread_id=thread.id,
@@ -333,6 +350,15 @@ async def test_small_window_keeps_latest_complete_turn_and_reports_omissions(
     assert "result_3" in history[1][0].content
     assert prepared.omitted_history_entries == 6
     assert prepared.omitted_history_span == (1, 6)
+    await conversation.store_context_manifest(turn.id, prepared.manifest)
+    details = await context.context_command(
+        CommandIntent(name=CommandName.CONTEXT, arguments=("details",)),
+        thread_id=thread.id,
+    )
+    assert isinstance(details, CommandResult)
+    raw = details.payload.model_dump(mode="json")
+    assert raw["omitted_history_entries"] == 6
+    assert raw["snapshot_input_limit"] == 1432
     assert prepared.messages[-1].content.endswith("now")
     assert (
         estimate_messages(prepared.messages) <= prepared.effective_input_limit == 1_432
@@ -1341,6 +1367,152 @@ async def test_invalid_explicit_path_fails_turn_before_graph_or_model(
     view = await conversation.read_thread(thread.id)
     assert view.entries[0].content == "inspect @missing.txt"
     assert view.turns[0].error_code == "invalid_explicit_path"
+
+
+@pytest.mark.asyncio
+async def test_context_details_are_bounded_without_source_contents(
+    tmp_path: Path, application_database: ApplicationSQLite
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(SummaryGateway()),
+        configured_total_tokens=262144,
+        model_context_limit=38000,
+        product_instructions="policy",
+    )
+    intent = CommandIntent(name=CommandName.CONTEXT, arguments=("details",))
+    before = await context.context_command(intent, thread_id=thread.id)
+    assert isinstance(before, CommandResult)
+    empty = before.payload.model_dump(mode="json")
+    assert empty["snapshot_turn_id"] is None and empty["current_input_limit"] == 1432
+    turn = await conversation.begin_turn(
+        thread.id, "test", _config(), client_message_id="client_sources"
+    )
+    names = [
+        ".env",
+        "../key",
+        "/tmp/private",
+        "C:/private",
+        "file\\.env",
+        "text\nline",
+        "x" * 200,
+        "last",
+        "extra",
+    ]
+    await conversation.store_context_manifest(
+        turn.id,
+        tuple(
+            {
+                "kind": "explicit_path",
+                "source_id": path,
+                "order": i,
+                "estimated_tokens": i,
+                "truncated": i == 0,
+                "content_hash": "b" * 64,
+            }
+            for i, path in enumerate(names)
+        ),
+    )
+    after = await context.context_command(intent, thread_id=thread.id)
+    assert isinstance(after, CommandResult)
+    shown = after.payload.model_dump(mode="json")
+    assert (
+        shown["file_count"] == 9
+        and len(shown["files"]) == 8
+        and shown["truncated_sources"] == 1
+    )
+    assert all(item["path"] == "[hidden]" for item in shown["files"][:6])
+    assert len(shown["files"][6]["path"]) == 160
+    assert shown["files"][7]["path"] == "last"
+    assert "b" * 64 not in after.model_dump_json()
+    assert (
+        shown["current_input_limit"] == 1432 and shown["snapshot_input_limit"] == 203162
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retries", [0, 2])
+async def test_compact_usage_requires_new_history_and_counts_retries(
+    tmp_path: Path, application_database: ApplicationSQLite, retries: int
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+
+    class CountingSummary(SummaryGateway):
+        async def complete(self, selected: object, request: object) -> ModelTurn:
+            answer = await super().complete(selected, request)
+            return answer.model_copy(
+                update={
+                    "usage": ModelUsage(
+                        input_tokens=17, output_tokens=5, provider_retries=retries
+                    )
+                }
+            )
+
+    gateway = CountingSummary()
+    context = ApplicationContextService(
+        conversation=conversation,
+        workspace=workspace,
+        builder=ContextBuilder(),
+        compressor=ThreadCompressor(cast(Any, gateway)),
+        configured_total_tokens=262144,
+        model_context_limit=262144,
+        product_instructions="policy",
+    )
+
+    async def compact() -> CompactCommandPayload:
+        command = await context.compact_command(
+            CommandIntent(name=CommandName.COMPACT),
+            thread_id=thread.id,
+            provider="deepseek",
+            model=_config().model,
+        )
+        assert isinstance(command, CommandResult) and isinstance(
+            command.payload, CompactCommandPayload
+        )
+        return command.payload
+
+    for n in [0, 4]:
+        await _complete_turns(conversation, thread.id, n)
+        empty = await compact()
+        assert empty.usage == UsageSummary()
+        assert empty.old_covered_entry_sequence == empty.new_covered_entry_sequence == 0
+        assert gateway.calls == 0
+    fifth = await conversation.begin_turn(
+        thread.id, "fifth", _config(), client_message_id="client_fifth"
+    )
+    await conversation.complete_turn(fifth.id, "answer", UsageSummary(), "completed")
+    actual = await compact()
+    assert actual.usage == UsageSummary(
+        input_tokens=17,
+        output_tokens=5,
+        provider_retries=retries,
+        compressions=1,
+        model_calls=1 + retries,
+    )
+    assert (actual.old_covered_entry_sequence, actual.new_covered_entry_sequence) == (
+        0,
+        2,
+    )
+    summary = (await conversation.read_thread(thread.id)).summary
+    assert summary is not None and summary.covered_turn_count == 1
+    repeated = await compact()
+    assert repeated.usage == UsageSummary()
+    assert (
+        repeated.old_covered_entry_sequence == repeated.new_covered_entry_sequence == 2
+    )
+    assert (await conversation.read_thread(thread.id)).summary == summary
+    assert gateway.calls == 1
 
 
 @pytest.mark.asyncio

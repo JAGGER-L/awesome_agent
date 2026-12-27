@@ -184,7 +184,7 @@ describe("SubmissionCoordinator", () => {
           },
         },
       } satisfies CommandDispatchOutcome,
-      message: "Context compressed",
+      message: "Context compressed · through #4 · 1 model call",
     },
     {
       outcome: {

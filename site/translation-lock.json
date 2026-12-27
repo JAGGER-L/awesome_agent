@@ -84,8 +84,8 @@
     {
       "english_source": "docs/concepts/context-and-instructions.md",
       "chinese_source": "docs/concepts/context-and-instructions.zh-CN.md",
-      "english_sha256": "bab36dc1b7df89d5a4fe29555776baa46bae227e47b5b68873ec46b4ffba34ec",
-      "chinese_sha256": "1c5fe5043d8b84f555b9baffc9dc1d785afcd4494ebf45a4a7fabac591864b81"
+      "english_sha256": "d0e8f39234042a876373733ff599c0af3e823e1c1666fbedaeae17c654c0e7b8",
+      "chinese_sha256": "82bf9d5f8da5bb323f1c0d1b7c002dc9a89bd0afec07e9022f025f4d0fac3276"
     },
     {
       "english_source": "docs/concepts/workspace-thread-turn.md",
@@ -192,8 +192,8 @@
     {
       "english_source": "docs/reference/commands.md",
       "chinese_source": "docs/reference/commands.zh-CN.md",
-      "english_sha256": "bbba1aa5403904965e2e155cd28b1b0c5b69aace957d70d9e8e592e9dfc8de8b",
-      "chinese_sha256": "196648f9c673807bc44bb191a9ed4ddbab95d1ab865bd96356ae95c4de06393c"
+      "english_sha256": "3897b10797fdfc9fa0f2f21a1033d1a28ce4ae56ae7cd79075368419b7e6dcb7",
+      "chinese_sha256": "dc4decbbbbef508da6bdf88f20ae1c6fa29e06d4fede7feaa86cd9abffd091df"
     },
     {
       "english_source": "docs/reference/configuration.md",
@@ -216,8 +216,8 @@
     {
       "english_source": "docs/reference/protocol.md",
       "chinese_source": "docs/reference/protocol.zh-CN.md",
-      "english_sha256": "d4551bfd73956832d3c913dac24f436fe9ed0a9a3ffa26e3017160058d0c5cc5",
-      "chinese_sha256": "08628aa67f9482c0fdbfd61371f413917167b0b9f05fcc8d80f2f0f67d9936d3"
+      "english_sha256": "dd413fc9e4b9e60b4daca031e0184e52d9fb660fc71ed339d27c083679fef246",
+      "chinese_sha256": "30f5eb639abcd218e16d2d9b011380f674aba74f46f50343aaa2eb1058084135"
     },
     {
       "english_source": "docs/roadmap.md",
@@ -240,14 +240,14 @@
     {
       "english_source": "docs/user-guide/commands.md",
       "chinese_source": "docs/user-guide/commands.zh-CN.md",
-      "english_sha256": "f609c3d8a21418314ef4237c0bd87305642136839b2065a9611a755fca84aa07",
-      "chinese_sha256": "c134d5619e6ada71393a7aa24c1e8b589295705768d4c11a896c97c5b51e5fb5"
+      "english_sha256": "ff1db376835fa2565a2c41d2176df5f79dcb60fd996447aac9a06cf3a95ac67b",
+      "chinese_sha256": "16ffb79b51efac53f9550063e4a5512e299f6164aeb268a273d6875d712ce255"
     },
     {
       "english_source": "docs/user-guide/configuration.md",
       "chinese_source": "docs/user-guide/configuration.zh-CN.md",
-      "english_sha256": "82d0aa1d9d5c21b33689fbbf64685e78d7195b71c50604ea8e2f7e2f906b4922",
-      "chinese_sha256": "c3437ab49484f0c3a0532804064a04489d1edc90342ea5c8b585b89233f9f543"
+      "english_sha256": "c74dfd5ded59569bee716a9856a23daa03617cfc84d9afe594b9a90b1e2be339",
+      "chinese_sha256": "d2bec38e2fb50742928e522a033d47eab1c531cc5609e44e90d833918fc8195a"
     },
     {
       "english_source": "docs/user-guide/permissions.md",
@@ -264,8 +264,8 @@
     {
       "english_source": "docs/user-guide/troubleshooting.md",
       "chinese_source": "docs/user-guide/troubleshooting.zh-CN.md",
-      "english_sha256": "2144dac3cd29bffb23778203225463341ed3d2da1ff6758098b8c68b7ee1db8f",
-      "chinese_sha256": "83b5e447d9256e0ca369e0063ea9d276095802dc47e3a1e0e5a58403f7c8e1a7"
+      "english_sha256": "3c38831ae7b84d122ca64ba396957a0f2f727c6b30f281691834b118bb6fb8fb",
+      "chinese_sha256": "8faeffd77baf75b1ad3671d69637a38dbf15dedac8a1843d3356b7c0468ad655"
     },
     {
       "english_source": "site/content/index.mdx",

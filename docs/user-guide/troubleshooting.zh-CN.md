@@ -133,7 +133,7 @@ Environment 值从启动 Awesome 的进程中捕获；请更改父 shell 并重�
 
 ### 有效预算低于配置值
 
-所选模型的上下文限制可以限制上下文总量。受信 Workspace 也能降低但不能提高用户 Turn 预算。使用 `/context` 检查有效输入上限，使用 `/usage` 检查消耗，并同时比较用户配置和 Workspace 配置。
+所选模型的上下文限制可以限制上下文总量。受信 Workspace 也能降低但不能提高用户 Turn 预算。使用 `/context details` 检查有效输入上限，使用 `/usage` 检查消耗，并同时比较用户配置和 Workspace 配置。
 
 ## Busy、Pending 与取消
 

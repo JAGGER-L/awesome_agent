@@ -56,8 +56,8 @@
     "warning"
   ],
   "files": {
-    "command-results.invalid.json": "b419839cdd3cb4f883b4c700e58334dcc612992ae05ba1804022e919666f0747",
-    "command-results.valid.json": "15d7f6d82b90149326fd567c7afe12e1303198ed97c94350b8457a1b224ce088",
+    "command-results.invalid.json": "fca10216a71429befbf4e7badb687aab89ef818833d6b92ced533e3d234d2126",
+    "command-results.valid.json": "cc275d5179c51e63aeaeaef92c8cc5c5232502fdff6846b4a80b8e3616349932",
     "commands.json": "99319cc39fcac8f30fbb7d9e34744293713c5d0a33687441b242ecf4788ce8e8",
     "events.invalid.json": "c9fbbc2be594f30d3a4a80ff077ef6a2e6efcf1aaa2250bc77a01530fad32eb3",
     "events.valid.json": "0b34cb2fe2c1a75019c9e47f06c63a2a9444e58559055ebef190a5732340981f",

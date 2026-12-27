@@ -36,8 +36,16 @@ const metadata: Readonly<
     "Search conversations in this workspace; quote multi-word queries",
     ['/search "provider retry"', '/search "provider retry" thread_123'],
   ),
-  context: entry("context", "/context", "Show the active context"),
-  compact: entry("compact", "/compact", "Compact the current context"),
+  context: entry(
+    "context",
+    "/context [details]",
+    "Inspect the latest estimates, input limits and files",
+  ),
+  compact: entry(
+    "compact",
+    "/compact",
+    "Summarize older history and keep the latest 4 completed turns",
+  ),
   model: entry("model", "/model [provider]", "Choose a Provider and model"),
   auth: entry(
     "auth",

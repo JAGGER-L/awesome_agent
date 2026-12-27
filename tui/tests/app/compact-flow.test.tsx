@@ -81,7 +81,10 @@ describe("compact command lifecycle", () => {
     expect(terminal).toHaveLength(2);
     expect(terminal?.[1]).toMatchObject({
       key,
-      presentation: { kind: "progress", message: "Context compressed" },
+      presentation: {
+        kind: "progress",
+        message: "Context compressed · through #4 · 1 model call",
+      },
     });
     expect(view.lastFrame()).not.toContain("Compressing context...");
   });

@@ -22,7 +22,7 @@ current request + open tool chain -+
 
 Every retained source becomes a context-manifest item with its kind, source ID,
 order, estimated Tokens, content hash, and truncation state. `/context` shows
-the latest meaningful manifest and budget without exposing credentials.
+category estimates from the latest retained manifest and the configured total.
 
 ## Authority Is Not Determined by File Format
 
@@ -144,11 +144,16 @@ Use:
 /doctor
 ```
 
-`/context` answers what was assembled; `/usage` answers what the Thread has
-consumed; `/compact` changes the Thread summary; `/doctor` explains a rejected
-Workspace instruction file. If the model appears to ignore a file, confirm
-that it is present in the context manifest or reference it explicitly with
-`@path`.
+Use `/context details` to compare today's input limit with the retained
+snapshot. Omitted history counts eligible messages and direct commands
+before that Turn, excluding recorded summary coverage. Explicit paths
+are a filtered sample of up to eight. A missing name in that sample alone
+cannot establish exclusion. Use `@path` to request a specific file.
+
+`/usage` totals the observed Turn counters. If every token counter is zero
+despite recorded attempts, Ink displays Unknown. Partial reports may still
+include zeros for missing fields. `/compact` counts attempts separately.
+`/doctor` explains rejected workspace instructions.
 
 For extension-specific context, read [Memory](../extensions/memory.md) and
 [Skills](../extensions/skills.md). For implementation ownership, see the

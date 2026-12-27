@@ -9,6 +9,119 @@
       }
     },
     {
+      "name": "context_details_unbounded_files",
+      "outcome": {
+        "kind": "result",
+        "payload": {
+          "current_input_limit": 203162,
+          "file_count": 1,
+          "files": [
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            },
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            }
+          ],
+          "kind": "context_details",
+          "omitted_history_entries": 2,
+          "snapshot_estimated_tokens": 100,
+          "snapshot_input_limit": 203162,
+          "snapshot_turn_id": "turn_example",
+          "summary_through": 4,
+          "truncated_sources": 1
+        }
+      }
+    },
+    {
+      "name": "context_details_unknown_body",
+      "outcome": {
+        "kind": "result",
+        "payload": {
+          "current_input_limit": 203162,
+          "file_count": 1,
+          "files": [
+            {
+              "body": "not allowed",
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            }
+          ],
+          "kind": "context_details",
+          "omitted_history_entries": 2,
+          "snapshot_estimated_tokens": 100,
+          "snapshot_input_limit": 203162,
+          "snapshot_turn_id": "turn_example",
+          "summary_through": 4,
+          "truncated_sources": 1
+        }
+      }
+    },
+    {
+      "name": "context_details_negative_omissions",
+      "outcome": {
+        "kind": "result",
+        "payload": {
+          "current_input_limit": 203162,
+          "file_count": 1,
+          "files": [
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            }
+          ],
+          "kind": "context_details",
+          "omitted_history_entries": -1,
+          "snapshot_estimated_tokens": 100,
+          "snapshot_input_limit": 203162,
+          "snapshot_turn_id": "turn_example",
+          "summary_through": 4,
+          "truncated_sources": 1
+        }
+      }
+    },
+    {
       "name": "unknown_payload",
       "outcome": {
         "kind": "result",

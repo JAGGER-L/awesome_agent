@@ -3,6 +3,32 @@ import { describe, expect, it } from "vitest";
 import { presentCommandPayload } from "../../src/commands/presenters.js";
 
 describe("context and usage presenters", () => {
+  it("explains unchanged compaction without claiming a model call", () => {
+    const result = presentCommandPayload("compact", {
+      kind: "compact",
+      old_covered_entry_sequence: 2,
+      new_covered_entry_sequence: 2,
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        reasoning_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        model_calls: 0,
+        tool_calls: 0,
+        provider_retries: 0,
+        compressions: 0,
+        web_requests: 0,
+        active_execution_seconds: 0,
+      },
+    });
+    expect(result.kind).toBe("progress");
+    if (result.kind !== "progress") return;
+    expect(result.tone).toBe("info");
+    expect(result.message).toMatch(/unchanged/i);
+    expect(result.message).toContain("4 completed");
+    expect(result.message).toContain("0 model calls");
+  });
   it("uses the canonical context order and binary token units", () => {
     const result = presentCommandPayload("context", {
       kind: "context",
@@ -22,8 +48,9 @@ describe("context and usage presenters", () => {
         { label: "Conversation", value: "4.5K" },
         { label: "Files", value: "1.2K" },
         { label: "Memory", value: "640" },
-        { label: "Total", value: "18.3K" },
-        { label: "Budget", value: "256K" },
+        { label: "Snapshot estimate", value: "18.3K" },
+        { label: "Configured total", value: "256K" },
+        { label: "Limits and sources", value: "/context details" },
       ],
     });
   });
@@ -49,6 +76,7 @@ describe("context and usage presenters", () => {
     if (result.kind !== "panel") return;
     expect("valueAlignment" in result).toBe(false);
     expect(result.rows.map((row) => row.label)).toEqual([
+      "Token source",
       "Input tokens",
       "Output tokens",
       "Reasoning tokens",
@@ -58,10 +86,11 @@ describe("context and usage presenters", () => {
       "Tool calls",
       "Provider retries",
       "Compressions",
-      "Web requests",
+      "Web reservations",
       "Active execution",
     ]);
     expect(result.rows.map((row) => row.value)).toEqual([
+      "Provider totals · missing fields may show 0",
       "1K",
       "12",
       "4",
@@ -74,6 +103,59 @@ describe("context and usage presenters", () => {
       "3",
       "2.2s",
     ]);
+  });
+
+  it("separates current limits, retained snapshot and hidden history", () => {
+    const result = presentCommandPayload("context", {
+      kind: "context_details",
+      current_input_limit: 203162,
+      snapshot_turn_id: "turn_saved",
+      snapshot_input_limit: 1432,
+      snapshot_estimated_tokens: 321,
+      omitted_history_entries: 6,
+      truncated_sources: 1,
+      file_count: 1,
+      files: [
+        { path: "sample\nfile.txt", estimated_tokens: 88, truncated: true },
+      ],
+    });
+    if (result.kind !== "panel") throw new Error("expected panel");
+    expect(result.rows).toEqual(
+      expect.arrayContaining([
+        { label: "Current input limit", value: "203162" },
+        { label: "Snapshot input limit", value: "1432" },
+        { label: "History entries omitted", value: "6" },
+        {
+          label: "Path 1",
+          value: "sample\\u000afile.txt · ~88 tokens · truncated",
+        },
+      ]),
+    );
+  });
+
+  it("marks absent provider counts as unknown when a call was attempted", () => {
+    const result = presentCommandPayload("usage", {
+      kind: "usage",
+      usage: {
+        input_tokens: 0,
+        output_tokens: 0,
+        reasoning_tokens: 0,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        model_calls: 1,
+        tool_calls: 0,
+        provider_retries: 0,
+        compressions: 0,
+        web_requests: 0,
+        active_execution_seconds: 1,
+      },
+    });
+    if (result.kind !== "panel") throw new Error("expected panel");
+    expect(result.rows).toContainEqual({
+      label: "Input tokens",
+      value: "Unknown",
+    });
+    expect(result.rows).toContainEqual({ label: "Model calls", value: "1" });
   });
 
   it("presents Web availability, authority, and disclosure together", () => {

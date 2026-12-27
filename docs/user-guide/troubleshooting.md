@@ -201,7 +201,7 @@ pending until the configuration is fixed.
 ### The effective budget is lower than configured
 
 The selected model context limit can cap the total context. A trusted Workspace
-can also lower, but never raise, user Turn budgets. Use `/context` for the
+can also lower, but never raise, user Turn budgets. Use `/context details` for the
 effective input limit and `/usage` for consumption; compare both user and
 Workspace configuration.
 

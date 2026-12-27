@@ -90,7 +90,7 @@ than running without a limit.
 
 | Command | What it shows or changes |
 | --- | --- |
-| `/context` | Latest meaningful context manifest, estimates, and budget. |
+| `/context [details]` | See category estimates and the configured total. Add `details` for current and saved input limits, omitted history and up to eight filtered explicit paths. |
 | `/compact` | Summarize eligible older completed Turns for this Thread. |
 | `/workspace` | Display path used to start the active Workspace; Core tracks canonical path and physical identity internally. |
 | `/status` | Product, Thread, model, permission, extension, operation, and change summary. |

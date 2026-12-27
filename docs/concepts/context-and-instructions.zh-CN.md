@@ -17,7 +17,7 @@ direct-command 历史 ------------+
 当前请求 + 开放的工具链 --------+
 ```
 
-每个保留的来源都会成为 context manifest 项，其中包含类型、source ID、顺序、估算 Token 数、内容 hash 和截断状态。`/context` 会展示最近有意义的 manifest 和预算，且不会暴露凭据。
+每个保留的来源都会成为 context manifest 项，其中包含类型、source ID、顺序、估算 Token 数、内容 hash 和截断状态。`/context` 展示最近保留的清单分类估算和配置总量。
 
 ## 权限不由文件格式决定
 
@@ -97,6 +97,12 @@ Core 首先取配置的上下文总量与所选模型实际上下文上限中的
 /doctor
 ```
 
-`/context` 回答组装了什么；`/usage` 回答 Thread 已消耗什么；`/compact` 更改 Thread 摘要；`/doctor` 解释 Workspace 指令文件为什么被拒绝。如果模型看起来忽略了某个文件，请确认它是否出现在 context manifest 中，或使用 `@path` 显式引用。
+用 `/context details` 对照当前输入上限和已保留的快照。省略数只统计该 Turn 之前符合条件的
+消息与直接命令，并排除快照中摘要已覆盖的部分。显式路径仅展示最多八个过滤后的样本。
+未出现在样本中不能单独证明某个文件被排除。可用 `@path` 请求指定文件。
+
+`/usage` 累计各 Turn 观察到的计数。已有调用而所有 token 计数都为零时，Ink 显示 Unknown。
+报告不完整时，缺失字段仍可能显示为零。`/compact` 单独统计尝试次数。
+`/doctor` 解释工作区指令被拒绝的原因。
 
 扩展特有的上下文请阅读 [Memory](../extensions/memory.zh-CN.md) 和 [Skills](../extensions/skills.zh-CN.md)。实现所有权见[架构指南](../architecture/README.zh-CN.md)。

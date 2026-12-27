@@ -274,6 +274,25 @@ async def test_context_length_error_routes_once_through_compression() -> None:
 
 
 @pytest.mark.asyncio
+async def test_no_new_history_neither_warns_nor_charges_automatic_compression() -> None:
+    compressor = Compressor(
+        AgentCompressionResult(
+            completed=False, attempted=False, error_code="nothing_to_compact"
+        )
+    )
+    projector = Projector()
+    result = await _invoke(
+        Gateway(((_completed("done"),),)),
+        compressor,
+        _prepared(recommended=True),
+        projector,
+    )
+    assert result["final_answer"] == "done"
+    assert result["model_calls"] == 1 and result["compressions"] == 0
+    assert projector.warnings == []
+
+
+@pytest.mark.asyncio
 async def test_compression_failure_is_warning_when_context_fits() -> None:
     compressor = Compressor(
         AgentCompressionResult(

@@ -517,6 +517,30 @@
       }
     },
     {
+      "name": "result.context_details",
+      "outcome": {
+        "kind": "result",
+        "payload": {
+          "current_input_limit": 203162,
+          "file_count": 1,
+          "files": [
+            {
+              "estimated_tokens": 30,
+              "path": "src/main.py",
+              "truncated": true
+            }
+          ],
+          "kind": "context_details",
+          "omitted_history_entries": 2,
+          "snapshot_estimated_tokens": 100,
+          "snapshot_input_limit": 203162,
+          "snapshot_turn_id": "turn_example",
+          "summary_through": 4,
+          "truncated_sources": 1
+        }
+      }
+    },
+    {
       "name": "result.compact",
       "outcome": {
         "kind": "result",
@@ -525,12 +549,12 @@
           "new_covered_entry_sequence": 4,
           "old_covered_entry_sequence": 0,
           "usage": {
-            "active_execution_seconds": 0.5,
+            "active_execution_seconds": 0.0,
             "cache_read_tokens": 0,
             "cache_write_tokens": 0,
-            "compressions": 0,
+            "compressions": 1,
             "input_tokens": 0,
-            "model_calls": 0,
+            "model_calls": 1,
             "output_tokens": 0,
             "provider_retries": 0,
             "reasoning_tokens": 0,
@@ -1035,6 +1059,30 @@
                 "turns": []
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "name": "result.compact.unchanged",
+      "outcome": {
+        "kind": "result",
+        "payload": {
+          "kind": "compact",
+          "new_covered_entry_sequence": 4,
+          "old_covered_entry_sequence": 4,
+          "usage": {
+            "active_execution_seconds": 0.0,
+            "cache_read_tokens": 0,
+            "cache_write_tokens": 0,
+            "compressions": 0,
+            "input_tokens": 0,
+            "model_calls": 0,
+            "output_tokens": 0,
+            "provider_retries": 0,
+            "reasoning_tokens": 0,
+            "tool_calls": 0,
+            "web_requests": 0
           }
         }
       }

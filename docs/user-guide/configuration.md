@@ -180,7 +180,7 @@ active execution per Turn. Configuration remains bounded by:
 
 The selected model's real context window may lower the configured context
 total. Core also reserves output capacity and a safety margin before deriving
-the effective input budget. Use `/context` and `/usage` to inspect the outcome
+the effective input budget. Use `/context details` and `/usage` to inspect the outcome
 rather than assuming the YAML number is fully available for input.
 
 ## Credentials Are Sources, Not Fallback Chains

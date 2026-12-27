@@ -221,6 +221,12 @@ hard-deny、process、Change Journal 和审计边界。它们刻意不使用 Thr
 
 ### `command.execute`
 
+普通 `context` 结果保留 `categories`、`total_tokens`（清单估算）和 `budget_tokens`（配置总量）。
+仅当 `context` 带唯一参数 `details` 时才返回 `context_details`，分别表示当前输入上限和最近保留的
+快照。缺失的快照或覆盖信息保持未知。文件预览最多八项，每项只含过滤后的相对路径（最长
+160 字符）、估算及截断标志。`compact` 的覆盖位置未变且模型调用数为零表示没有新候选。
+成功生成摘要时，每次重试均计入 `usage.model_calls`。
+
 Params 是封闭的 `CommandIntent`：
 
 ```json

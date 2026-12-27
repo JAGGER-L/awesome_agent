@@ -70,7 +70,7 @@ substring match。它不是全文或相关性搜索，也绝不会跨越活动 W
 
 | 命令 | 显示或更改的内容 |
 | --- | --- |
-| `/context` | 最近有意义的 context manifest、估算和预算。 |
+| `/context [details]` | 查看分类估算和配置总量。加 `details` 可查看当前与快照输入上限、省略的历史条数及最多八个过滤后的显式路径。 |
 | `/compact` | 总结当前 Thread 中符合条件的较早已完成 Turn。 |
 | `/workspace` | 显示用于启动活动 Workspace 的路径；Core 在内部跟踪规范路径和物理身份。 |
 | `/status` | 产品、Thread、模型、权限、扩展、Operation 和变更摘要。 |

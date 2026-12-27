@@ -1186,10 +1186,24 @@ def _valid_command_results() -> dict[str, object]:
             "budget_tokens": 262144,
         },
         {
+            "kind": "context_details",
+            "current_input_limit": 203162,
+            "snapshot_turn_id": "turn_example",
+            "snapshot_input_limit": 203162,
+            "snapshot_estimated_tokens": 100,
+            "omitted_history_entries": 2,
+            "summary_through": 4,
+            "truncated_sources": 1,
+            "file_count": 1,
+            "files": [
+                {"path": "src/main.py", "estimated_tokens": 30, "truncated": True}
+            ],
+        },
+        {
             "kind": "compact",
             "old_covered_entry_sequence": 0,
             "new_covered_entry_sequence": 4,
-            "usage": usage,
+            "usage": _model(UsageSummary(model_calls=1, compressions=1)),
         },
         {
             "kind": "model",
@@ -1340,6 +1354,24 @@ def _valid_command_results() -> dict[str, object]:
             ),
         }
     )
+    cases.append(
+        {
+            "name": "result.compact.unchanged",
+            "outcome": _model(
+                COMMAND_OUTCOME_ADAPTER.validate_python(
+                    {
+                        "kind": "result",
+                        "payload": {
+                            "kind": "compact",
+                            "old_covered_entry_sequence": 4,
+                            "new_covered_entry_sequence": 4,
+                            "usage": _model(UsageSummary()),
+                        },
+                    }
+                )
+            ),
+        }
+    )
     for name, raw in (
         (
             "interaction.selection",
@@ -1440,6 +1472,11 @@ def _invalid_command_results() -> dict[str, object]:
         for case in cast(list[dict[str, Any]], _valid_command_results()["cases"])
         if case["name"] == "result.tools"
     )
+    details = next(
+        case["outcome"]["payload"]
+        for case in cast(list[dict[str, Any]], _valid_command_results()["cases"])
+        if case["name"] == "result.context_details"
+    )
     tools_payload = cast(dict[str, Any], tools_outcome["payload"])
     available_tools = cast(list[dict[str, Any]], tools_payload["tools"])
     unavailable_tools = cast(list[dict[str, Any]], tools_payload["unavailable_tools"])
@@ -1459,6 +1496,30 @@ def _invalid_command_results() -> dict[str, object]:
             {
                 "name": "legacy",
                 "outcome": {"status": "success", "content": "", "data": {}},
+            },
+            {
+                "name": "context_details_unbounded_files",
+                "outcome": {
+                    "kind": "result",
+                    "payload": {**details, "files": details["files"] * 9},
+                },
+            },
+            {
+                "name": "context_details_unknown_body",
+                "outcome": {
+                    "kind": "result",
+                    "payload": {
+                        **details,
+                        "files": [{**details["files"][0], "body": "not allowed"}],
+                    },
+                },
+            },
+            {
+                "name": "context_details_negative_omissions",
+                "outcome": {
+                    "kind": "result",
+                    "payload": {**details, "omitted_history_entries": -1},
+                },
             },
             {
                 "name": "unknown_payload",

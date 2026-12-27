@@ -148,6 +148,8 @@ async def compress_context(
     ):
         updated["termination_reason"] = "context_unrecoverable"
         return updated
+    if error_code == "nothing_to_compact" and not result.attempted:
+        return updated
     await context.event_projector.project_warning(
         code=error_code,
         message="Context compression failed; existing context still fits.",

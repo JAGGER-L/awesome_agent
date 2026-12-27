@@ -270,6 +270,16 @@ Direct Operation gets an independent Full-access permission session.
 
 ### `command.execute`
 
+A plain `context` result keeps `categories`, `total_tokens` (manifest estimates)
+and `budget_tokens` (configured total). Only `context` with the single argument
+`details` requests the `context_details` result. It separates the current
+input limit from the most recent retained snapshot. Missing snapshot or
+coverage information is left unknown. File previews include only a filtered
+relative path (160 characters at most), an estimate and a truncation flag.
+At most eight are returned. In `compact`, unchanged coverage and zero model
+calls indicate no new candidates. A successful summary counts each retry in
+`usage.model_calls`.
+
 Params are a closed `CommandIntent`:
 
 ```json
