@@ -2,11 +2,20 @@ import asyncio
 import copy
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock
 
 import pytest
+from langchain_core.runnables import RunnableConfig
 
-from awesome_agent.agent import AgentRuntimeContext, AgentState, new_agent_state
+from awesome_agent.agent import (
+    AgentRuntimeContext,
+    AgentState,
+    TurnBudget,
+    compile_agent_graph,
+    new_agent_state,
+)
 from awesome_agent.application.command_results import (
     CommandError,
     CommandResult,
@@ -35,21 +44,30 @@ from awesome_agent.context import (
 )
 from awesome_agent.conversation import ConversationService, UsageSummary
 from awesome_agent.core.events import CollectingEventSink, EventEmitter
-from awesome_agent.core.tools import ToolResult, ToolStatus
+from awesome_agent.core.tools import ToolRequest, ToolResult, ToolSpec, ToolStatus
+from awesome_agent.core.tools.context import CapabilityQuotaLedger
 from awesome_agent.core.workspace import resolve_workspace
 from awesome_agent.extensions.skills import SkillLoader, discover_skills
 from awesome_agent.modeling import (
     AssistantMessage,
     GatewayEvent,
+    ModelErrorCode,
+    ModelErrorInfo,
     ModelIdentitySnapshot,
     ModelMessage,
+    ModelRequest,
     ModelTurn,
     StopReason,
     ToolCall,
     ToolResultMessage,
     TurnCompleted,
+    TurnFailed,
 )
 from awesome_agent.storage.application_sqlite import ApplicationSQLite
+from awesome_agent.storage.checkpoints import (
+    LangGraphCheckpointStore,
+    sqlite_checkpoint_saver,
+)
 from awesome_agent.storage.conversations import SQLiteConversationRepositories
 
 
@@ -575,6 +593,163 @@ async def test_restart_compression_uses_frozen_sources_without_external_reads(
     assert "changed file content" not in serialized
     assert "changed product policy" not in serialized
     assert "post-turn direct result" not in serialized
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "restart"), [(1, False), (2, False), (2, True)])
+async def test_graph_compresses_consumed_batch_without_replay(
+    tmp_path: Path,
+    application_database: ApplicationSQLite,
+    size: int,
+    restart: bool,
+) -> None:
+    workspace = resolve_workspace(tmp_path)
+    conversation = ConversationService(
+        store=SQLiteConversationRepositories(application_database)
+    )
+    thread = await conversation.create_thread(workspace.key)
+    await _complete_turns(conversation, thread.id, 5)
+    turn = await conversation.begin_turn(
+        thread.id, "inspect", _config(), client_message_id="client_batch"
+    )
+    calls = tuple(
+        ToolCall(call_id=f"call_{i}", name="read_file", arguments_json="{}")
+        for i in range(size)
+    )
+    executed: list[str] = []
+    requests: list[ModelRequest] = []
+    summary = SummaryGateway()
+
+    async def stream(
+        selected: object, request: ModelRequest
+    ) -> AsyncIterator[GatewayEvent]:
+        requests.append(request)
+        if len(requests) == 2:
+            yield TurnFailed(
+                error=ModelErrorInfo(
+                    code=ModelErrorCode.CONTEXT_LENGTH,
+                    message="too long",
+                    retryable=False,
+                    provider="deepseek",
+                )
+            )
+            return
+        first = len(requests) == 1
+        yield TurnCompleted(
+            turn=ModelTurn(
+                provider="deepseek",
+                model=turn.model,
+                assistant=AssistantMessage(tool_calls=calls)
+                if first
+                else AssistantMessage(content="done"),
+                stop_reason=StopReason.TOOL_CALLS if first else StopReason.COMPLETED,
+            )
+        )
+
+    async def execute(request: ToolRequest, *, context: object) -> ToolResult:
+        executed.append(request.call_id)
+        return ToolResult(
+            call_id=request.call_id,
+            tool_name=request.tool_name,
+            status=ToolStatus.SUCCESS,
+            content=f"read {request.call_id}",
+        )
+
+    async def record(manifest: tuple[dict[str, Any], ...]) -> None:
+        await conversation.store_context_manifest(turn.id, manifest)
+
+    def service() -> ApplicationContextService:
+        return ApplicationContextService(
+            conversation=conversation,
+            workspace=workspace,
+            builder=ContextBuilder(),
+            compressor=ThreadCompressor(cast(Any, summary)),
+            configured_total_tokens=262_144,
+            model_context_limit=262_144,
+            product_instructions="frozen policy",
+        )
+
+    def runtime(context: ApplicationContextService) -> AgentRuntimeContext:
+        return AgentRuntimeContext(
+            gateway=cast(Any, SimpleNamespace(stream=stream)),
+            executor=cast(Any, SimpleNamespace(execute=execute)),
+            tool_catalog=lambda: (
+                ToolSpec(
+                    name="read_file",
+                    description="Read",
+                    input_schema={"type": "object"},
+                    capability="workspace.read",
+                    read_only=True,
+                ),
+            ),
+            tool_context_factory=AsyncMock(
+                return_value=SimpleNamespace(
+                    capability_quotas=CapabilityQuotaLedger({"network.read": 0})
+                )
+            ),
+            event_projector=AsyncMock(),
+            context_builder=context.build,
+            compressor=context,
+            context_snapshot_recorder=record,
+            budget=TurnBudget(),
+            monotonic=lambda: 0.0,
+            context_token_estimator=estimate_messages,
+        )
+
+    context = service()
+    context.prepare_turn(turn, "inspect")
+    initial = new_agent_state(
+        thread_id=thread.id,
+        turn_id=turn.id,
+        workspace_key=workspace.key,
+        provider=turn.provider,
+        model=turn.model,
+        thinking_enabled=turn.thinking_enabled,
+    )
+    config: RunnableConfig = {"configurable": {"thread_id": turn.id}}
+    checkpoints = tmp_path / "graph.db"
+    async with sqlite_checkpoint_saver(checkpoints) as saver:
+        result = await compile_agent_graph(saver).ainvoke(
+            initial,
+            config=config,
+            context=runtime(context),
+            interrupt_before=["compress_context"] if restart else None,
+        )
+    if restart:
+        assert result["compression_requested"] and summary.calls == 0
+        context = service()
+        async with sqlite_checkpoint_saver(checkpoints) as saver:
+            before = await LangGraphCheckpointStore(saver).latest_state(turn.id)
+            assert before is not None
+            view = await conversation.read_thread(thread.id)
+            persisted = next(item for item in view.turns if item.id == turn.id)
+            assert context.validate_frozen_snapshot(before, turn=persisted, view=view)
+            for bad in ("missing", "reordered", "duplicate", "cursor"):
+                broken = copy.deepcopy(before)
+                if bad == "missing":
+                    broken["tool_results"].pop()
+                elif bad == "reordered":
+                    broken["messages"][-2:] = reversed(broken["messages"][-2:])
+                elif bad == "duplicate":
+                    broken["messages"][-1] = broken["messages"][-2]
+                else:
+                    broken["next_tool_index"] = 0
+                invalid = await context.compress(broken, max_provider_retries=0)
+                assert (
+                    not invalid.attempted
+                    and invalid.error_code == "context_unrecoverable"
+                )
+            assert summary.calls == 0
+            result = await compile_agent_graph(saver).ainvoke(
+                None, config=config, context=runtime(context)
+            )
+    assert result["final_answer"] == "done"
+    assert result["compressions"] == summary.calls == 1
+    assert len(requests) == 3
+    assert requests[1].messages[-size - 1 :] == requests[2].messages[-size - 1 :]
+    assert executed == [call.call_id for call in calls]
+    assert result["pending_tool_calls"] == []
+    assert result["next_tool_index"] == 0
 
 
 @pytest.mark.asyncio

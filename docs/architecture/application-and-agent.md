@@ -269,7 +269,10 @@ Application captures explicit path snapshots and enabled local memory before
 graph execution, then Agent's `prepare_context` node calls the injected context
 service. The prepared manifest is recorded as a product projection and in graph
 state. Subsequent compression can rebuild bounded base context while preserving
-the active tool tail.
+the active tool tail. A context-length rejection before visible output retains
+both the last batch and its consumed index for checkpoint validation. Only
+calls beyond the consumed prefix can run. Missing or reordered observations
+stop recovery before a tool can be replayed.
 
 ```text
 Application accepts Turn

@@ -174,9 +174,6 @@ async def call_model(
 ) -> AgentState:
     context = _context(runtime)
     updated = _copy(state)
-    if updated["next_tool_index"] >= len(updated["pending_tool_calls"]):
-        updated["pending_tool_calls"] = []
-        updated["next_tool_index"] = 0
     exhaustion = loop_exhaustion(updated, context.budget)
     decision = model_call_decision(
         updated,
@@ -190,6 +187,8 @@ async def call_model(
             reserved_final=True,
         )
     if not decision.allowed:
+        updated["pending_tool_calls"] = []
+        updated["next_tool_index"] = 0
         updated["termination_reason"] = (
             decision.termination_reason or exhaustion or "budget_exhausted"
         )
@@ -260,15 +259,23 @@ async def call_model(
         failure = TurnFailed(error=error.info)
     ended = context.monotonic()
     updated = add_active_segment(updated, started_at=started, ended_at=ended)
+    if (
+        stream_failure is None
+        and failure is not None
+        and failure.error.code.value == "context_length"
+        and not visible
+    ):
+        # Compression and recovery must verify the last batch against its results.
+        updated["compression_requested"] = True
+        updated["compression_reason"] = "context_length"
+        updated["termination_reason"] = None
+        return updated
+    updated["pending_tool_calls"] = []
+    updated["next_tool_index"] = 0
     if stream_failure is not None:
         updated["termination_reason"] = stream_failure
         return updated
     if failure is not None:
-        if failure.error.code.value == "context_length" and not visible:
-            updated["compression_requested"] = True
-            updated["compression_reason"] = "context_length"
-            updated["termination_reason"] = None
-            return updated
         updated["termination_reason"] = f"model_{failure.error.code.value}"
         return updated
     if completed is None:
@@ -305,15 +312,12 @@ async def call_model(
         (turn.assistant,)
     )
     if decision.reserved_final:
-        updated["pending_tool_calls"] = []
-        updated["next_tool_index"] = 0
         updated["final_answer"] = turn.assistant.content
         return updated
     updated["pending_tool_calls"] = [
         cast(dict[str, JsonValue], call.model_dump(mode="json"))
         for call in turn.assistant.tool_calls
     ]
-    updated["next_tool_index"] = 0
     if not turn.assistant.tool_calls:
         updated["final_answer"] = turn.assistant.content
         updated["termination_reason"] = turn.stop_reason.value
@@ -517,9 +521,9 @@ def _validate_finalizer_budget(
 def route_after_model(state: AgentState) -> str:
     if state["compression_requested"]:
         return "compress_context"
-    if state["termination_reason"] is not None and not state["pending_tool_calls"]:
+    if state["termination_reason"] is not None:
         return "finalize"
-    if state["pending_tool_calls"]:
+    if state["next_tool_index"] < len(state["pending_tool_calls"]):
         return "execute_one_tool"
     return "finalize"
 
