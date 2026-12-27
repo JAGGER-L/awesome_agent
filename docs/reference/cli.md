@@ -141,6 +141,12 @@ same trust, state preflight, configuration, Thread/Turn lifecycle, private
 Core, and Application facade as the interactive surface. It does not create a
 second runtime or a public remote API.
 
+Pass the complete `thread_id` from a previous `--format json` result. For example,
+store that field in `id` and use `awesome run "Continue" --thread "$id"`.
+Interactive `--resume` accepts unique prefixes. With `run --thread`, a unique
+prefix or missing Thread exits 1. An ambiguous prefix requires selection and exits 3. No permission change
+or Turn submission follows any of these failures, and stdout stays empty.
+
 `--trust-workspace` accepts the trust prompt for the canonical startup
 Workspace. Without it, required trust or any other unresolved startup
 interaction exits with code 3. `--permission-mode` requests one of the three

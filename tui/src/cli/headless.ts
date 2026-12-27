@@ -5,6 +5,7 @@ import {
 } from "../contract-versions.js";
 import {
   beginStartup,
+  StartupError,
   type StartupResult,
   type StartupThreadResult,
 } from "../surface/startup.js";
@@ -139,6 +140,11 @@ async function executeHeadless(
   } catch (error) {
     const pending = await pendingInteractionResult(surface);
     if (pending) return pending;
+    if (error instanceof StartupError && error.code === "thread_not_found") {
+      return failure(
+        "Thread not found. Use the full Thread ID from --format json.",
+      );
+    }
     throw error;
   }
   const ready = requireReadyStartup(startup);
@@ -155,6 +161,12 @@ async function executeHeadless(
   if (startupInteraction) return startupInteraction;
 
   const threadId = ready.thread.thread.view.thread.id;
+  if (intent.target.kind === "thread" && threadId !== intent.target.threadId) {
+    return failure("--thread requires the full Thread ID from --format json.");
+  }
+  if (ready.application.current_thread_id !== threadId) {
+    return failure("The selected Thread does not match the startup state.");
+  }
   if (intent.permissionMode) {
     const permission = await configurePermissionMode(
       surface,
@@ -164,7 +176,7 @@ async function executeHeadless(
     if (permission) return permission;
   }
 
-  const pending = await pendingInteractionResult(surface);
+  const pending = await pendingInteractionResult(surface, threadId);
   if (pending) return pending;
 
   const submission = surface.request("turn.submit", {
@@ -385,6 +397,7 @@ async function configurePermissionMode(
 
 async function pendingInteractionResult(
   surface: ConnectedSurface,
+  expectedThreadId?: string,
 ): Promise<HeadlessResult | undefined> {
   if (surface.store.getState().pending_interaction) {
     return unresolved("An interaction must be resolved before running.");
@@ -394,7 +407,20 @@ async function pendingInteractionResult(
     if (state.ok && state.value.pending_interaction_id !== undefined) {
       return unresolved("An interaction must be resolved before running.");
     }
+    if (
+      expectedThreadId !== undefined &&
+      (!state.ok || state.value.current_thread_id !== expectedThreadId)
+    ) {
+      return failure(
+        "Could not confirm the selected Thread before submitting.",
+      );
+    }
   } catch {
+    if (expectedThreadId !== undefined) {
+      return failure(
+        "Could not confirm the selected Thread before submitting.",
+      );
+    }
     // The caller reports the primary startup or operation failure.
   }
   return undefined;

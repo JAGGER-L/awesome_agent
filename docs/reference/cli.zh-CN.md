@@ -118,6 +118,11 @@ awesome run "Apply the reviewed fix" --permission-mode accept_edits
 现有 Thread。启动过程复用交互界面的同一套 trust、状态预检、配置、Thread/Turn 生命周期、
 私有 Core 和 Application facade，不会创建第二套 runtime 或公共远程 API。
 
+请从上次 `--format json` 的输出取出完整 `thread_id`，例如保存到变量 `id` 后使用
+`awesome run "Continue" --thread "$id"`。交互式 `--resume` 允许唯一前缀，
+`run --thread` 遇到唯一前缀或不存在的 Thread 则以 1 退出。前缀有多个匹配时需要选择，
+以 3 退出。以上情况均不会更改权限或提交 Turn，且 stdout 为空。
+
 `--trust-workspace` 接受规范启动 Workspace 的信任提示。如果没有该 flag，所需的信任或
 其他任何未解决启动 interaction 会以退出码 3 退出。`--permission-mode` 为选中的 Thread
 请求三种正常模式之一。`full_access` 这个拼写本身就是本次 headless 进程对警告的显式确认；

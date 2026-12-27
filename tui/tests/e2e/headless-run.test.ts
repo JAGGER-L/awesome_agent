@@ -120,6 +120,28 @@ describe("headless CLI through the real private Core", () => {
         text: "fixture done",
         citations: [],
       });
+      const result = JSON.parse(stdout[0] ?? "") as {
+        thread_id: string;
+        turn_id: string;
+      };
+      const runInThread = async (threadId: string) => {
+        stdout.length = stderr.length = 0;
+        return await runCli({
+          ...dependencies,
+          argv: [...dependencies.argv, "--thread", threadId],
+        });
+      };
+      await expect(
+        runInThread(result.thread_id.slice(0, "thread_".length + 8)),
+      ).resolves.toBe(1);
+      expect(stdout).toEqual([]);
+      expect(stderr.join("")).toContain("full Thread ID");
+      await expect(runInThread(result.thread_id)).resolves.toBe(0);
+      expect(stderr).toEqual([]);
+      expect(JSON.parse(stdout[0] ?? "")).toMatchObject({
+        thread_id: result.thread_id,
+        turn_id: expect.not.stringMatching(result.turn_id),
+      });
     }
   }, 60_000);
 });

@@ -72,7 +72,7 @@ describe("runHeadless", () => {
       runHeadless(
         values.surface,
         runIntent({
-          target: { kind: "thread", threadId: "thread_existing" },
+          target: { kind: "thread", threadId: "thread_1" },
         }),
         values.io,
       ),
@@ -80,8 +80,42 @@ describe("runHeadless", () => {
 
     expect(values.commands[0]).toEqual({
       name: "resume",
-      arguments: ["thread_existing"],
+      arguments: ["thread_1"],
     });
+  });
+
+  it.each([
+    ["missing", 1],
+    ["unique", 1],
+    ["ambiguous", 3],
+    ["other_selection", 1],
+    ["changed_selection", 1],
+  ] as const)("does not authorize or submit for a %s selection", async (selection, exit) => {
+    const values = fixture({ selection });
+    const threadId = selection.endsWith("_selection")
+      ? "thread_1"
+      : "thread_01234567";
+    await expect(
+      runHeadless(
+        values.surface,
+        runIntent({
+          target: { kind: "thread", threadId },
+          ...(selection === "changed_selection"
+            ? {}
+            : { permissionMode: "full_access" as const }),
+        }),
+        values.io,
+      ),
+    ).resolves.toBe(exit);
+    expect(values.stdout).toEqual([]);
+    expect(values.commands).toEqual([
+      { name: "resume", arguments: [threadId] },
+    ]);
+    expect(values.interactions).toEqual([]);
+    expect(values.methods).not.toContain("turn.submit");
+    expect(values.stderr.join("")).toContain(
+      exit === 3 ? "selection" : "Thread",
+    );
   });
 
   it("returns exit 3 without submitting when Workspace trust is unresolved", async () => {
@@ -360,6 +394,7 @@ type SubmissionMode = "immediate" | "pending";
 type CancelMode = "accepted" | "rejected" | "wrong_id" | "pending";
 
 function fixture({
+  selection = "exact",
   startup = "ready",
   terminal = "completed",
   reason = "stop",
@@ -370,6 +405,13 @@ function fixture({
   submission = "immediate",
   cancelResult = "accepted",
 }: {
+  readonly selection?:
+    | "exact"
+    | "missing"
+    | "unique"
+    | "ambiguous"
+    | "other_selection"
+    | "changed_selection";
   readonly startup?: StartupMode;
   readonly terminal?: TerminalMode;
   readonly reason?: string;
@@ -425,6 +467,12 @@ function fixture({
         }
         return ok({ status: "ready" });
       case "application.getState":
+        if (selection === "changed_selection" && commands.length > 0) {
+          return ok({
+            ...applicationState(permission),
+            current_thread_id: "thread_2",
+          });
+        }
         return ok(
           applicationState(
             permission,
@@ -460,13 +508,35 @@ function fixture({
             message: "Resolve recovery first.",
           });
         }
+        if (selection === "ambiguous") {
+          return ok({
+            kind: "interaction",
+            interaction: { kind: "selection" },
+          });
+        }
+        if (selection === "missing") {
+          return ok({
+            kind: "error",
+            code: "thread_not_found",
+            message: "Thread not found.",
+          });
+        }
+        const page = threadPage("in_progress");
+        if (selection === "unique")
+          page.view.thread.id = "thread_0123456789abcdef";
         return ok({
           kind: "result",
           payload: {
             kind: "thread_transition",
             transition: {
-              application: applicationState(permission),
-              thread: threadPage("in_progress"),
+              application: {
+                ...applicationState(permission),
+                current_thread_id:
+                  selection === "other_selection"
+                    ? "thread_2"
+                    : page.view.thread.id,
+              },
+              thread: page,
             },
           },
         });
