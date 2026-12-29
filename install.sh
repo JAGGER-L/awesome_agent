@@ -24,6 +24,47 @@ sha256_file() {
 }
 
 # BEGIN INSTALL TRANSACTION FUNCTIONS
+set_install_directories() {
+    if [ "${AWESOME_INSTALL_CANDIDATE:-0}" = 1 ]; then
+        # Only a fresh child of the runner's physical temporary directory is eligible.
+        case "${TMPDIR:-}" in
+            /*/awesome-smoke-?*) ;;
+            *) fail "candidate install requires an isolated test root" ;;
+        esac
+        case "${TMPDIR##*/}" in
+            *[!a-zA-Z0-9_-]*) fail "candidate install requires an isolated test root" ;;
+            awesome-smoke-?*) ;;
+            *) fail "candidate install requires an isolated test root" ;;
+        esac
+        [ "${AWESOME_INSTALL_UPDATE_PATH:-}" = 0 ] &&
+            [ "${AWESOME_INSTALL_ROOT:-}" = "$TMPDIR/install" ] &&
+            [ "$HOME" = "$TMPDIR/home" ] &&
+            [ "${AWESOME_HOME:-}" = "$HOME/.awesome" ] &&
+            [ "$(CDPATH= cd -P "$HOME" && pwd -P)" = "$HOME" ] ||
+            fail "candidate install requires an isolated home and disabled PATH updates"
+        INSTALL_ROOT=$AWESOME_INSTALL_ROOT
+        LAUNCHER_DIR="$INSTALL_ROOT/bin"
+        (umask 077 && mkdir "$INSTALL_ROOT") ||
+            fail "candidate install requires a fresh root"
+    else
+        INSTALL_ROOT="$HOME/.local/share/awesome"
+        LAUNCHER_DIR="$HOME/.local/bin"
+        mkdir -p "$INSTALL_ROOT"
+    fi
+}
+
+update_shell_profile() {
+    if [ "${AWESOME_INSTALL_CANDIDATE:-0}" = 1 ]; then
+        return 0
+    fi
+    PATH_LINE='export PATH="$HOME/.local/bin:$PATH"'
+    if ! grep -F "$PATH_LINE" "$PROFILE" >/dev/null 2>&1; then
+        if ! printf '\n%s\n' "$PATH_LINE" >>"$PROFILE"; then
+            echo "awesome install: warning: update PATH in $PROFILE manually" >&2
+        fi
+    fi
+}
+
 set_install_transaction_paths() {
     INSTALL_APP="$INSTALL_ROOT/app"
     INSTALL_ROLLBACK="$INSTALL_ROOT/app.rollback"
@@ -441,6 +482,8 @@ command -v curl >/dev/null 2>&1 || fail "curl is required"
 
 case "${AWESOME_INSTALL_CANDIDATE:-0}" in
     0)
+        [ -z "${AWESOME_INSTALL_ROOT:-}" ] && [ -z "${AWESOME_INSTALL_UPDATE_PATH:-}" ] ||
+            fail "install isolation requires candidate mode"
         [ -z "${AWESOME_INSTALL_CANDIDATE_ASSET_BASE:-}" ] ||
             fail "candidate asset base requires candidate mode"
         ;;
@@ -496,9 +539,7 @@ case "$SYSTEM:$MACHINE" in
         ;;
 esac
 
-INSTALL_ROOT="$HOME/.local/share/awesome"
-LAUNCHER_DIR="$HOME/.local/bin"
-mkdir -p "$INSTALL_ROOT"
+set_install_directories
 [ -d "$INSTALL_ROOT" ] && [ ! -L "$INSTALL_ROOT" ] ||
     fail "install root must be an ordinary directory"
 set_install_transaction_paths
@@ -597,11 +638,10 @@ echo "validated"
 
 commit_staged_install "$STAGED_APP" || fail "atomic application replacement failed"
 
-PATH_LINE='export PATH="$HOME/.local/bin:$PATH"'
-if ! grep -F "$PATH_LINE" "$PROFILE" >/dev/null 2>&1; then
-    if ! printf '\n%s\n' "$PATH_LINE" >>"$PROFILE"; then
-        echo "awesome install: warning: update PATH in $PROFILE manually" >&2
-    fi
+update_shell_profile
+if [ "${AWESOME_INSTALL_CANDIDATE:-0}" = 1 ]; then
+    echo "Awesome $VERSION candidate installed without updating PATH."
+    exit 0
 fi
 
 if ! command -v git >/dev/null 2>&1; then

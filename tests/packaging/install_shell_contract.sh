@@ -58,6 +58,8 @@ run_guard() {
 
 run_guard 0 "http://127.0.0.1:1" "candidate asset base requires candidate mode"
 run_guard 2 "" "candidate mode must be 0 or 1"
+AWESOME_INSTALL_ROOT="$STAGE" run_guard 0 "" "install isolation requires candidate mode"
+AWESOME_INSTALL_UPDATE_PATH=0 run_guard 0 "" "install isolation requires candidate mode"
 for rejected in \
     "" \
     "https://127.0.0.1:1" \
@@ -83,6 +85,49 @@ sed -n \
 grep -F "commit_staged_install()" "$FUNCTIONS" >/dev/null
 # shellcheck disable=SC1090
 . "$FUNCTIONS"
+
+# Test the production path and profile helpers offline, in a disposable home.
+(
+    fail() { echo "$*" >&2; exit 1; }
+    TMPDIR=$(CDPATH= cd "$STAGE" && pwd -P)/awesome-smoke-contract
+    HOME=$TMPDIR/home
+    AWESOME_HOME=$HOME/.awesome
+    PROFILE=$HOME/.profile
+    mkdir -p "$HOME/.local/share/awesome/app"
+    echo keep >"$HOME/.local/share/awesome/app/VERSION"
+    echo original >"$PROFILE"
+    AWESOME_INSTALL_CANDIDATE=1
+    AWESOME_INSTALL_ROOT=$TMPDIR/install
+    AWESOME_INSTALL_UPDATE_PATH=0
+    for unsafe in "" "$HOME/.local/share/awesome" "$TMPDIR/../install"; do
+        if (AWESOME_INSTALL_ROOT=$unsafe; set_install_directories) 2>/dev/null; then
+            fail "accepted an unsafe root"
+        fi
+    done
+    for flag in "" 1; do
+        if (AWESOME_INSTALL_UPDATE_PATH=$flag; set_install_directories) 2>/dev/null; then
+            fail "accepted a missing or unsafe PATH setting"
+        fi
+    done
+    if (HOME=$STAGE; set_install_directories) 2>/dev/null; then
+        fail "accepted an unisolated home"
+    fi
+    set_install_directories
+    [ "$INSTALL_ROOT" = "$TMPDIR/install" ]
+    [ "$LAUNCHER_DIR" = "$INSTALL_ROOT/bin" ]
+    [ -d "$INSTALL_ROOT" ]
+    if (set_install_directories) 2>/dev/null; then fail "reused an installation"; fi
+    update_shell_profile
+    [ "$(cat "$PROFILE")" = original ]
+    [ "$(cat "$HOME/.local/share/awesome/app/VERSION")" = keep ]
+    unset AWESOME_INSTALL_CANDIDATE AWESOME_INSTALL_ROOT AWESOME_INSTALL_UPDATE_PATH
+    set_install_directories
+    [ "$INSTALL_ROOT" = "$HOME/.local/share/awesome" ]
+    [ "$LAUNCHER_DIR" = "$HOME/.local/bin" ]
+    update_shell_profile
+    update_shell_profile
+    [ "$(grep -Fc 'export PATH="$HOME/.local/bin:$PATH"' "$PROFILE")" = 1 ]
+)
 
 prepare_case() {
     INSTALL_ROOT=$1

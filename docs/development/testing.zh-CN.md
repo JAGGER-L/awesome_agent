@@ -200,11 +200,10 @@ Provider、Mem0、MCP 和进程测试使用 fake 或本地 fixture。普通 CI �
 平台 skip 记录的是缺失证据，不是通过的替代品。真实 Windows-only reparse/process 测试
 应放在 Windows contracts job，并使用 nightly 三 OS 矩阵提供更广泛 system 证据。
 
-Candidate installer hook 使 tag 前 release 证据无需先发布 asset 就能执行：在
-`127.0.0.1` 提供 manual-dispatch artifact，再用显式 candidate 变量运行 installer。证据
-当前只要求来自 Windows 11 x64 人工真实主机；Windows Server hosted job 不能替代它。
-WSL2 与 Apple Silicon macOS 仍保留自动化 CI/nightly 证据，缺少对应人工实机证据会记录为
-release 残余风险。
+安装器变更需运行受影响的防护与事务契约测试，并按[发布](release.zh-CN.md)执行隔离安装。
+检查每条变更的平台路径。Windows Server 和 Linux CI 的覆盖不能证明 Windows 11 x64
+或 WSL2 特有的行为。仅当所需的系统副作用无法安全隔离时才要求使用受保护的一次性环境。
+真实模型服务检查保持可选。
 
 ## Required CI
 
@@ -266,13 +265,14 @@ Release workflow 从精确 revision 重新构建，运行确定性 Python、TUI�
 和 packaging gate，在 Ubuntu 上构建唯一 release bundle，再在 Windows 与 macOS 上
 重新验证下载后的 artifact。只有通过所有非特权 job 的 tag run 才能进入 attestation。
 
-从 `main` manual dispatch 时，还要求精确 `GITHUB_SHA` 上由 GitHub Actions 生成的最新
-`Required` 与 `Security required` check-run 都成功。它生成的 artifact 会在允许打 tag 前
-通过 loopback 在真实 Windows 11 x64 主机上运行 installer smoke。Tag workflow 会重新
-build，并通过三个待发布 asset hash 与 tag 前 artifact 做 byte 比较；只要任一项不同，就
-必须在发布前针对 tag artifact 重跑 Windows 实机 loopback smoke。Hosted Windows/macOS
-验证与 nightly 三 OS 覆盖仍是自动化 gate。命令与发布后的 rollout recheck 见
-[发布](release.zh-CN.md)。
+从 `main` 手动触发时，精确 `GITHUB_SHA` 上最新的 GitHub Actions `Required` 与
+`Security required` 检查必须通过。打标签前，将相对上一个稳定版的变更对应到已通过的测试
+及剩余缺口。安装器变更需验证拒绝不安全目标、候选模式不会写入 PATH 或 Shell 配置文件，
+以及从隔离安装启动。使用离线产品测试验证信任、审批、编辑、恢复和继续会话。记录实际覆盖
+及跳过的平台。
+
+用三个公开资产的哈希比较标签制品和已批准的候选包，复用匹配的证据。先调查差异再复验
+受影响的路径。发布后检查公共分发和站点路由。必需检查和复验规则见[发布](release.zh-CN.md)。
 
 本地 release-quality gate 为：
 

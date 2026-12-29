@@ -120,6 +120,7 @@ if ($errors.Count -ne 0) {
     throw "installer transaction functions could not be parsed"
 }
 $requiredFunctions = @(
+    "Get-LauncherUserPath",
     "Enter-InstallerLock",
     "Assert-InstallDirectorySlot",
     "Remove-InstallDirectory",
@@ -142,6 +143,96 @@ foreach ($name in $requiredFunctions) {
     . ([scriptblock]::Create($definition.Extent.Text))
 }
 
+function Test-CandidateIsolation([string]$Parent) {
+    $temporary = Join-Path $Parent ("awesome-smoke-" + [guid]::NewGuid().ToString("N"))
+    $isolated = Join-Path $temporary "home"
+    $destination = Join-Path $temporary "install"
+    $sentinel = Join-Path $isolated "Programs\Awesome\app\VERSION"
+    New-Item -ItemType Directory -Path (Split-Path -Parent $sentinel) -Force | Out-Null
+    Set-Content -LiteralPath $sentinel -Value "untouched"
+    $settings = @{
+        AWESOME_INSTALL_CANDIDATE = "1"
+        AWESOME_INSTALL_CANDIDATE_ASSET_BASE = "http://127.0.0.1:12345"
+        AWESOME_INSTALL_ROOT = $destination
+        AWESOME_INSTALL_UPDATE_PATH = "0"
+        AWESOME_HOME = (Join-Path $isolated ".awesome")
+        HOME = $isolated
+        USERPROFILE = $isolated
+        APPDATA = $isolated
+        LOCALAPPDATA = $isolated
+        TEMP = $temporary
+        TMP = $temporary
+    }
+    $saved = @{}
+    foreach ($key in $settings.Keys) {
+        $saved[$key] = [Environment]::GetEnvironmentVariable($key)
+    }
+    try {
+        $script:HostScenario = $validHost
+        foreach ($bad in @(
+            @{ AWESOME_INSTALL_CANDIDATE = "0"; AWESOME_INSTALL_CANDIDATE_ASSET_BASE = "" },
+            @{ AWESOME_INSTALL_ROOT = "" },
+            @{ AWESOME_INSTALL_ROOT = (Join-Path $isolated "Programs\Awesome") },
+            @{ AWESOME_INSTALL_ROOT = (Join-Path $temporary "..\install") },
+            @{ AWESOME_INSTALL_UPDATE_PATH = "" },
+            @{ AWESOME_INSTALL_UPDATE_PATH = "1" },
+            @{ HOME = $Parent },
+            @{ AWESOME_HOME = $Parent }
+        )) {
+            foreach ($key in $settings.Keys) {
+                $value = if ($bad.ContainsKey($key)) { $bad[$key] } else { $settings[$key] }
+                [Environment]::SetEnvironmentVariable($key, $value)
+            }
+            $script:NetworkCalled = $false
+            try {
+                . $Installer
+                throw "candidate accepted invalid isolation"
+            }
+            catch {
+                if ($_.Exception.Message -notmatch "requires (candidate mode|an isolated)") {
+                    throw
+                }
+            }
+            if ($script:NetworkCalled -or (Test-Path -LiteralPath $destination)) {
+                throw "invalid isolation reached the installer"
+            }
+        }
+        foreach ($key in $settings.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $settings[$key])
+        }
+        # The only valid case reaches the intercepted first download.
+        $script:NetworkCalled = $false
+        try {
+            . $Installer
+            throw "installer failed to reach intercepted download"
+        }
+        catch {
+            if (-not $script:NetworkCalled -or
+                $_.Exception.Message -ne "installer contract reached the network") { throw }
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $destination ".install.lock")) -or
+            @(Get-ChildItem -LiteralPath $destination -Force -Filter ".install-stage-*").Count) {
+            throw "candidate selected the wrong directory or leaked staging"
+        }
+        $script:NetworkCalled = $false
+        try {
+            . $Installer
+            throw "candidate reused an existing root"
+        }
+        catch {
+            if ($script:NetworkCalled -or $_.Exception -isnot [IO.IOException]) { throw }
+        }
+        if ((Get-Content -LiteralPath $sentinel) -ne "untouched") {
+            throw "candidate modified normal installation"
+        }
+    }
+    finally {
+        foreach ($key in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $saved[$key])
+        }
+    }
+}
+
 function Assert-AppVersion([string]$Root, [string]$Expected) {
     $actual = Get-Content -LiteralPath (Join-Path $Root "app\VERSION") -Raw
     if ($actual.Trim() -ne $Expected) {
@@ -156,6 +247,14 @@ New-Item -ItemType Directory -Path $TransactionRoot | Out-Null
 $holder = $null
 $crashed = $null
 try {
+    Test-CandidateIsolation $TransactionRoot
+    $bin = "C:\test\bin"
+    if ((Get-LauncherUserPath "" $bin) -cne $bin -or
+        (Get-LauncherUserPath ";other" $bin) -cne "$bin;other" -or
+        (Get-LauncherUserPath "other;C:\TEST\bin\" $bin) -cne "other;C:\TEST\bin\") {
+        throw "normal launcher PATH handling changed"
+    }
+
     $faultRoot = Join-Path $TransactionRoot "fault"
     $candidate = Join-Path $faultRoot "candidate"
     $launcherDir = Join-Path $faultRoot "bin"

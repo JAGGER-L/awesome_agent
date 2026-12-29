@@ -220,12 +220,12 @@ A platform skip records missing evidence; it is not a passing substitute. Put
 real Windows-only reparse/process tests in the Windows contracts job and use the
 nightly three-OS matrix for broader system evidence.
 
-The candidate installer hook makes pre-tag release evidence executable without
-publishing assets: serve the manual-dispatch artifact on `127.0.0.1`, then run
-the installer with the explicit candidate variables. The current manual
-real-host gate covers Windows 11 x64 only; a hosted Windows Server job is not a
-substitute. WSL2 and Apple Silicon macOS retain automated CI/nightly evidence,
-and their missing manual real-host evidence is recorded as release residual risk.
+For installer changes, run the affected guard and transaction contracts plus
+the isolated install described in [Release](release.md). Inspect each changed
+platform path. Windows Server and Linux CI provide useful coverage but do not
+prove behavior specific to Windows 11 x64 or WSL2. Use a protected disposable
+host only when the required OS effect cannot be isolated safely. Keep live
+provider checks optional.
 
 ## Required CI
 
@@ -297,15 +297,18 @@ Python, TUI, Protocol, audit, and packaging gates, builds one release bundle on
 Ubuntu, and reverifies that downloaded artifact on Windows and macOS. Only a
 tag run that passes every unprivileged job reaches attestation.
 
-Manual dispatch from `main` additionally requires the latest GitHub Actions
-`Required` and `Security required` check-runs to be successful for the exact
-`GITHUB_SHA`. Its artifact is served over loopback for installer smoke on a real
-Windows 11 x64 host before a tag is allowed. The tag workflow rebuild is
-compared byte-for-byte by the three published asset hashes; any difference
-requires that Windows real-host loopback smoke to be repeated on the tag
-artifact before publication. Hosted Windows/macOS verification and nightly
-three-OS coverage remain automated gates. See [Release](release.md) for the
-commands and the post-publication rollout recheck.
+Manual dispatch from `main` requires the latest GitHub Actions `Required` and
+`Security required` checks to succeed on the exact `GITHUB_SHA`. Before tagging,
+map changes from the last stable release to passing tests and any gaps. For an
+installer change, verify rejection of unsafe targets, no PATH or profile writes
+in candidate mode, and startup from the isolated installation. Use offline
+product tests for trust, approval, edits, recovery and resume. Record actual
+coverage, including skipped platforms.
+
+Compare the tag artifact with the approved candidate using the three published
+asset hashes. Reuse matching evidence and investigate differences before
+retesting the affected paths. Verify public distribution and site routes after
+publication. Follow [Release](release.md) for mandatory checks and rerun rules.
 
 The local release-quality gate is:
 
