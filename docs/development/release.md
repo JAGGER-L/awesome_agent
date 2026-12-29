@@ -274,7 +274,7 @@ From an up-to-date clean `main`, rerun the local identity/fixture checks.
 Required CI uses `absent-or-current`: the published revision remains valid,
 while the next changed revision must choose a new version.
 
-## 6. Build the candidate and collect pre-tag host evidence
+## 6. Build the candidate and verify the affected behavior
 
 Wait for the `main` push runs named `Required` and `Security required` to
 succeed, then manually dispatch `Release gate` from `main`. The workflow has
@@ -286,66 +286,66 @@ uploads a candidate artifact but does not attest it.
 
 Download `awesome-release-<commit>` and retain its outer artifact digest, its
 four-file inventory, and `SHA256SUMS`. Verify the three entries before testing.
-Use a trusted static server to expose only that artifact directory on loopback;
-for example, in a separate terminal:
+
+### Choose the evidence before tagging
+
+Compare the exact revision with the previous stable release. Record the changed
+behavior, affected platforms, checks that cover it and gaps that remain. Keep
+all mandatory CI, security, packaging and provenance checks. Add the checks
+below for each applicable risk. A passing automated check counts once for the
+behavior it actually exercises.
+
+| Change | Required evidence beyond the common gates |
+| --- | --- |
+| Docs, layout or a localized fix | Check the affected page, rendering or regression. |
+| Agent, models, CLI or sessions | Exercise affected flows with offline fixtures, including cancellation or restart when relevant. |
+| Tools, permissions or persistent state | Check refusals and approved effects, or upgrades from supported data and failure recovery, as applicable. |
+| Installer, private runtime or launcher behavior | Run an isolated install on a supported host for the changed path. Cover each affected installer family with its contracts. |
+| OS integration or public bootstrap | Test the affected system behavior or public route directly. Use a disposable account, VM snapshot or equivalent protection for persistent effects that cannot be safely isolated. |
+
+For shared changes run at least one supported-host install. For platform-specific
+gaps require evidence on that platform. Do not label a hosted Windows Server
+check as Windows 11 x64 or an Ubuntu check as WSL2. Record untested environments
+and optional live checks separately. Missing required evidence or a known
+blocking defect stops release. Version bumps alone do not trigger a full retest.
+
+### Run an isolated install
+
+Use the reviewed source revision and the verified four-file directory. This
+check downloads the pinned tools, private runtime and dependencies. It needs
+no provider credentials.
 
 ```text
-python -m http.server 8765 --bind 127.0.0.1 --directory <artifact-directory>
+uv run --locked --extra memory python scripts/release/smoke_install.py dist/release
 ```
 
-The manual real-host gate for the current release line is Windows 11 x64. Linux
-and macOS remain supported and continue to receive hosted CI and nightly
-coverage, but lack of a maintainer-controlled WSL2 or macOS machine is recorded
-as residual risk rather than blocking this release. Run the Windows candidate
-installer with:
+For macOS, enable `smoke_macos` on the manual `Release gate` dispatch to run
+this check after bundle verification on the macOS runner. The default is off.
+Tag builds do not repeat the test automatically. Compare the bytes in section 7.
 
-```powershell
-$env:AWESOME_INSTALL_CANDIDATE = "1"
-$env:AWESOME_INSTALL_CANDIDATE_ASSET_BASE = "http://127.0.0.1:8765"
-try {
-  & .\install.ps1
-} finally {
-  Remove-Item Env:AWESOME_INSTALL_CANDIDATE, `
-    Env:AWESOME_INSTALL_CANDIDATE_ASSET_BASE -ErrorAction SilentlyContinue
-}
-```
+The runner checks the inventory, checksums and installer source, serves the
+payload and checksum manifest only on `127.0.0.1`, then runs the installer in
+a child process with a new temporary home, workspace, cache and `AWESOME_HOME`.
+It checks the installed launcher with `awesome --version` and
+`awesome trust status` in an untrusted workspace, stops the server and removes
+its own test directory. Check the exit status and retain the sanitized result.
+This verifies installation and startup, without granting trust or exercising a
+real provider, persistent PATH integration or the public download route.
 
-Candidate mode is a release-test hook, not an alternate download feature. It is
-accepted only when explicitly enabled and only for
-`http://127.0.0.1:<1..65535>` with no nested path, credentials, query, or
-fragment. The
-normal installer rejects the override. Windows additionally requires a client
-workstation (`ProductType == 1`), so Windows Server hosted runners cannot be
-reported as Windows 11 evidence.
+The private test contract requires `AWESOME_INSTALL_CANDIDATE=1`, an
+`AWESOME_INSTALL_CANDIDATE_ASSET_BASE` of `http://127.0.0.1:<port>` (port
+1–65535, optional trailing slash only), a fresh `AWESOME_INSTALL_ROOT` in the
+test directory and `AWESOME_INSTALL_UPDATE_PATH=0`. The runner supplies these
+together. Normal installation rejects overrides. Neither host checks nor
+integrity checks are waived. Candidate installation must not update user PATH
+or a shell profile. Never use an existing installation or real user state as a
+test target.
 
-Before collecting host evidence, run the executable Windows installer contract
-harness under both Windows PowerShell 5.1 and the current supported PowerShell.
-Its fault injection must cover old-version and first-install rollback, every
-marker/rollback recovery shape, deferred post-commit cleanup, same-root staging,
-atomic launcher replacement, active/crashed locks, two stale-lock reclaim
-contenders separated by a deterministic barrier, and link/reparse paths with
-unchanged external sentinels. The portable `sh` harness remains an automated
-Ubuntu Required-CI contract; it is not manual real-host evidence.
-
-On the Windows 11 x64 host verify:
-
-```text
-candidate installer succeeds from the loopback-served artifact
-awesome --version == VERSION
-workspace starts and trust prompt is correct
-provider configuration is visible without exposing a key
-one simple Turn completes
-one read-only command and one approved edit behave correctly
-close/restart and --continue restore the expected Thread
-```
-
-Use a disposable OS user or VM snapshot and a temporary workspace; installation
-changes the product install root and may update the user PATH or shell profile.
-Stop the loopback server and record the host OS/architecture, commit SHA,
-artifact checksums, commands, and redacted results. The candidate is eligible
-for a tag after this Windows gate and the automated Required, Security, and
-Release-gate platform checks pass. Record that WSL2 and Apple Silicon macOS did
-not receive manual real-host validation in the release's residual risks.
+Keep the Windows PowerShell 5.1 and current PowerShell installer contracts and
+the portable shell harness. They cover host guards, locks and contention,
+interrupted transactions, first-install and upgrade rollback, staged replacement,
+deferred cleanup, and link boundaries. A staged Core probe alone does not run
+the downloader or commit the installation.
 
 ## 7. Tag and verify CI artifacts
 
@@ -376,20 +376,13 @@ and executes the same Protocol v5 lifecycle, so this proves that the packaged
 Core starts on every CI runtime rather than merely importing on Ubuntu. A
 failed platform verifier invalidates the candidate.
 
-Hosted-runner verification and end-user-host installer evidence answer
-different questions. The former validates the candidate bundle before public
-assets exist. It does not prove the published one-line installer or a specific
-end-user environment. This release collects that manual evidence on Windows 11
-x64 only; automated Ubuntu/macOS results must not be relabeled as WSL2 or Apple
-Silicon real-host evidence.
-
-Download the successful tag artifact before publication and compare all three
-entries in `SHA256SUMS` with the approved pre-tag candidate. If every asset hash
-is identical, the Windows real-host evidence applies to the tagged bytes. If
-any hash differs, rerun the complete Windows loopback smoke from section 6
-against the tag artifact before publishing. `SOURCE_DATE_EPOCH` removes the known wheel
-timestamp variance, but checksum equality remains the proof; never infer byte
-identity merely because the source SHA is the same.
+Download the successful tag artifact. Verify its inventory, attestation and all
+three entries in `SHA256SUMS` against the approved candidate. Reuse evidence
+only for identical bytes and equivalent conditions. Investigate any mismatch
+before publication. Recheck affected paths on the tag artifact, including an
+isolated install if the installer or installed payload changed. Unexplained
+differences block publication. The same source SHA or `SOURCE_DATE_EPOCH`
+alone does not prove byte identity.
 
 ## 8. Publish the GitHub Release
 
@@ -413,29 +406,17 @@ and upload.
 
 ## 9. Rollout recheck
 
-After publication, first wait for the Release-triggered Docs site workflow and
-verify the public base URL, representative English and Chinese pages,
-`llms.txt`, and a non-canonical route that must return 404. Then use the
-documented public one-line installer on Windows 11 x64 to recheck GitHub Release
-routing, public asset names, checksums, and startup. This is a rollout recheck,
-not a substitute for the pre-tag Windows gate.
+Check the stable tag and `latest` routes, download all four public assets and
+compare names, sizes and hashes with the verified tag artifact. Verify provenance
+for the three subjects and that the bootstrap scripts fetch this version.
+Wait for the Docs site workflow and check the public base URL, representative
+English and Chinese pages, `llms.txt` and a non-canonical route that returns 404
+without redirection.
 
-Verify:
-
-```text
-one-line installer succeeds
-awesome --version == VERSION
-workspace starts and trust prompt is correct
-provider configuration is visible without exposing a key
-one simple Turn completes
-one read-only command and one approved edit behave correctly
-close/restart and --continue restore the expected Thread
-```
-
-Use a disposable user or VM snapshot and a temporary workspace. Never point
-destructive test cleanup at a user home, repository root, or unresolved
-environment variable. A failed rollout recheck invokes the defective-release
-procedure below; do not silently replace the published assets.
+Repeat installation through the public entry point if its routing or bootstrap
+behavior changed or a delivery failure is suspected. Protect user state as in
+section 6. Repeat product flows only for new risks. Follow the defective-release
+procedure on failure and never silently replace an asset.
 
 ## Repository controls outside source
 
@@ -481,8 +462,8 @@ Retain in the GitHub Release or maintainer handoff:
 - Required/Security/Release gate run links;
 - artifact attestation and checksums;
 - deterministic and optional live evidence;
-- pre-tag Windows candidate results, tagged-asset checksum comparison,
-  any required tagged-asset smoke rerun, and rollout recheck;
+- risk assessment, platform and isolated-install results where applicable,
+  tagged-asset comparison, any targeted reruns and public rollout checks.
 - unverified evidence and residual risk;
 - the generated compatibility-manifest tuple and state/Protocol compatibility
   notes;

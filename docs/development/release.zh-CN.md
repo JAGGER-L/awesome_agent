@@ -226,7 +226,7 @@ Merge 前：
 在最新、干净的 `main` 上重新运行本地 identity/fixture check。Required CI 使用
 `absent-or-current`：已发布 revision 仍然有效，而后续有变化的 revision 必须选择新版本。
 
-## 6. 构建 candidate 并收集 tag 前实机证据
+## 6. 构建候选包并验证受影响的行为
 
 等待 `main` push 上名为 `Required` 和 `Security required` 的 run 成功，再从 `main` 手动
 dispatch `Release gate`。Workflow 只有只读 Checks 权限；除非精确 `GITHUB_SHA` 上由
@@ -235,58 +235,55 @@ GitHub Actions 生成的这两个同名最新 check-run 都成功，否则它拒
 Manual dispatch 会上传 candidate artifact，但不会 attest provenance。
 
 下载 `awesome-release-<commit>`，保留外层 artifact digest、四文件 inventory 与
-`SHA256SUMS`，并在测试前校验其中三个条目。使用受信的静态服务器，只在 loopback 暴露该
-artifact 目录；例如在单独 terminal 中运行：
+`SHA256SUMS`，并在测试前校验其中三个条目。
+
+### 打标签前确定需要哪些证据
+
+对比待发布的精确提交和上一个稳定版，记录行为变化、受影响平台、已有检查和剩余缺口。
+保留全部必需的 CI、安全、打包与来源证明检查。逐项补充下表中适用的验证。
+自动化测试已实际覆盖的行为无需人工重复操作。
+
+| 变更 | 通用检查之外需要的证据 |
+| --- | --- |
+| 文档、布局或局部修复 | 检查受影响的页面、渲染效果或回归用例。 |
+| Agent、模型、CLI 或会话 | 用离线夹具覆盖受影响的流程，按需包含取消或重启。 |
+| 工具、权限或持久化状态 | 按需检查拒绝、批准后的实际效果，或从受支持旧数据升级和失败恢复。 |
+| 安装器、私有运行时或启动器行为 | 在受支持的主机上隔离安装，覆盖变更路径。每种受影响的安装脚本均需通过契约测试。 |
+| 系统集成或公共引导安装 | 直接验证受影响的系统行为或公共路由。若持久化副作用无法安全隔离，须使用一次性账号、虚拟机快照或具备等效保护的环境。 |
+
+共用安装逻辑变更至少在一台受支持主机上执行安装。平台特有的验证缺口须在相应平台补齐。
+不得将托管 Windows Server 结果当作 Windows 11 x64 证据，也不得将 Ubuntu 结果当作
+WSL2 证据。单独记录未覆盖的环境与可选的真实服务检查。缺少必需证据或已知存在阻断性
+缺陷时停止发布。仅修改版本号不会触发完整回归。
+
+### 执行隔离安装
+
+使用已审查的源代码提交和校验过的四文件目录。此检查会下载指定版本的工具、私有运行时和
+依赖，无需模型服务凭据。
 
 ```text
-python -m http.server 8765 --bind 127.0.0.1 --directory <artifact-directory>
+uv run --locked --extra memory python scripts/release/smoke_install.py dist/release
 ```
 
-当前 release line 的人工真实主机 gate 只覆盖 Windows 11 x64。Linux 与 macOS 仍受支持，
-并继续接受 hosted CI 和 nightly 覆盖；由于维护者当前没有可控的 WSL2 或 macOS 主机，缺少
-对应实机证据会记录为残余风险，但不阻塞本次发布。Windows candidate installer 使用：
+要验证 macOS，可在手动触发 `Release gate` 时启用 `smoke_macos`，让 macOS 运行器在
+验包成功后执行此项检查。该选项默认关闭。标签构建不会自动重复安装，按第 7 节比较制品字节。
 
-```powershell
-$env:AWESOME_INSTALL_CANDIDATE = "1"
-$env:AWESOME_INSTALL_CANDIDATE_ASSET_BASE = "http://127.0.0.1:8765"
-try {
-  & .\install.ps1
-} finally {
-  Remove-Item Env:AWESOME_INSTALL_CANDIDATE, `
-    Env:AWESOME_INSTALL_CANDIDATE_ASSET_BASE -ErrorAction SilentlyContinue
-}
-```
+验收程序核对文件清单、校验和及安装器源码，仅在 `127.0.0.1` 提供安装包和校验清单。
+它在子进程中运行安装器，使用全新的临时用户目录、工作区、缓存和 `AWESOME_HOME`。
+随后在未受信任的工作区中通过安装后的启动器执行 `awesome --version` 和
+`awesome trust status`，停止服务并清理本次专用目录。检查退出状态并保留脱敏结果。
+此流程验证安装和启动，不会授予信任、调用真实模型、写入持久化 PATH 或测试公共下载路由。
 
-Candidate mode 是 release 测试 hook，不是备用下载功能。只有显式启用时才接受，并且只允许
-没有嵌套 path、credential、query 或 fragment 的
-`http://127.0.0.1:<1..65535>`；正常 installer 会拒绝 override。Windows 还要求 client
-workstation（`ProductType == 1`），因此 Windows Server hosted runner 不能冒充 Windows 11
-证据。
+私有测试契约要求同时设置 `AWESOME_INSTALL_CANDIDATE=1`、指向
+`http://127.0.0.1:<port>` 的 `AWESOME_INSTALL_CANDIDATE_ASSET_BASE`（端口
+1–65535，仅允许可选的末尾斜线）、测试目录内全新的 `AWESOME_INSTALL_ROOT` 以及
+`AWESOME_INSTALL_UPDATE_PATH=0`。验收程序统一提供这些值。正常安装拒绝这些覆盖项。
+保留平台限制与完整性检查。候选安装禁止更新用户 PATH 或 Shell 配置文件。
+不得将已有安装或真实用户数据作为测试目标。
 
-收集 host 证据前，在 Windows PowerShell 5.1 与当前受支持 PowerShell 下运行可执行的 Windows
-installer contract harness。Fault injection 必须覆盖旧版本与首次安装 rollback、每一种
-marker/rollback recovery 形态、延迟的 commit 后清理、同根 staging、原子 launcher
-replacement、活动/崩溃锁、由确定性 barrier 分隔的两个 stale-lock reclaim contender，以及
-保持外部 sentinel 不变的 link/reparse path。Portable `sh` harness 仍是 Ubuntu Required CI
-中的自动化契约，不属于人工真实主机证据。
-
-在 Windows 11 x64 主机上验证：
-
-```text
-candidate installer succeeds from the loopback-served artifact
-awesome --version == VERSION
-workspace starts and trust prompt is correct
-provider configuration is visible without exposing a key
-one simple Turn completes
-one read-only command and one approved edit behave correctly
-close/restart and --continue restore the expected Thread
-```
-
-使用一次性 OS user 或 VM snapshot 与临时 workspace；安装会修改产品 install root，也可能
-更新用户 PATH 或 shell profile。停止 loopback server，并记录 host OS/architecture、commit
-SHA、artifact checksum、命令与脱敏结果。该 Windows gate 与自动化的 Required、Security、
-Release-gate 平台检查均通过后，candidate 才有资格打 tag。Release 残余风险必须明确记录
-WSL2 与 Apple Silicon macOS 未进行人工真实主机验证。
+保留 Windows PowerShell 5.1、当前 PowerShell 安装器契约测试以及可移植 Shell 测试。
+它们覆盖主机限制、锁与竞争、中断事务、首次安装与升级回滚、暂存替换、延迟清理和链接边界。
+单独运行暂存 Core 探针不会执行下载或提交安装。
 
 ## 7. 打 tag 并验证 CI artifact
 
@@ -315,16 +312,11 @@ Windows 与 macOS 不重新 build。每个平台 verifier 都会安装下载到�
 Protocol v5 生命周期，因此它证明 packaged Core 能在各 CI runtime 启动，而不只是能在
 Ubuntu import。任一平台 verifier 失败都会使 candidate 无效。
 
-Hosted runner 验证与最终用户 host 的 installer 证据回答不同问题。前者在公共 asset 尚未
-存在时验证 candidate bundle；它不能证明已发布的一行 installer 或特定最终用户环境。
-本次 release 仅在 Windows 11 x64 收集人工证据；不得把自动化 Ubuntu/macOS 结果重新标记为
-WSL2 或 Apple Silicon 实机证据。
-
-发布前下载成功的 tag artifact，将 `SHA256SUMS` 中全部三个条目与已批准的 tag 前 candidate
-比较。如果每个 asset hash 都完全相同，Windows 实机证据可用于 tagged byte；如果任一 hash
-不同，必须针对 tag artifact 重新执行第 6 节完整的 Windows loopback smoke，之后才能发布。
-`SOURCE_DATE_EPOCH` 消除了已知的 wheel timestamp 变化，但 checksum 相等才是证明；不能
-仅因 source SHA 相同就推断 byte 相同。
+下载成功的标签制品，核验清单和来源证明，并将 `SHA256SUMS` 的三个条目与已批准的
+候选包逐项比较。仅在字节相同且验证条件等效时复用证据。任一差异都须在发布前查明原因，
+并针对标签制品补验受影响的路径。安装器或安装内容有变化时须重新隔离安装。
+存在无法解释的差异时停止发布。相同的提交 SHA 或 `SOURCE_DATE_EPOCH` 都不足以证明
+字节相同。
 
 ## 8. 发布 GitHub Release
 
@@ -344,26 +336,12 @@ CI 验证与上传之间，不要 rebuild、编辑、重新压缩或重新生成
 
 ## 9. Rollout recheck
 
-发布后，先等待 Release 触发的 Docs site workflow，并验证公共 base URL、代表性英文与中文
-页面、`llms.txt`，以及必须返回 404 的非规范路由。随后在 Windows 11 x64 上使用文档中的
-公共 one-line installer，重新检查 GitHub Release routing、公共 asset 名称、checksum 与
-startup。这是 rollout recheck，不能替代 tag 前 Windows gate。
+检查稳定版标签和 `latest` 路由，下载全部四个公开资产，与已验证的标签制品核对名称、
+大小和哈希。验证三个主体的来源证明，确认引导脚本下载本版本。等待 Docs site 工作流，
+检查公共根地址、代表性英文和中文页面、`llms.txt` 以及无需重定向就返回 404 的非规范路由。
 
-验证：
-
-```text
-one-line installer succeeds
-awesome --version == VERSION
-workspace starts and trust prompt is correct
-provider configuration is visible without exposing a key
-one simple Turn completes
-one read-only command and one approved edit behave correctly
-close/restart and --continue restore the expected Thread
-```
-
-使用一次性 user 或 VM snapshot 与临时 workspace。绝不要把破坏性测试清理指向用户
-home、仓库根或未解析的环境变量。Rollout recheck 失败时执行下方 defective-release
-流程；不得静默替换已发布 asset。
+公共路由或引导安装行为变更，或怀疑分发异常时，通过公共入口重新安装，并按第 6 节保护
+用户状态。仅针对新增风险重跑产品流程。失败时按下方缺陷版本流程处理，不得静默替换资产。
 
 ## 源代码外的仓库控制
 
@@ -404,8 +382,7 @@ fail closed。
 - Required/Security/Release gate run link；
 - artifact attestation 与 checksum；
 - 确定性和可选 live 证据；
-- tag 前 Windows candidate result、tagged-asset checksum 比较、必要的 tagged-asset smoke
-  重跑，以及 rollout recheck；
+- 风险评估、适用的平台与隔离安装结果、标签制品对比、专项复验及发布后公共渠道检查。
 - 未验证证据与残余风险；
 - 生成的 compatibility-manifest tuple，以及 state/Protocol 兼容说明；
 - 精确已发布 asset inventory。

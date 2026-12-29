@@ -114,8 +114,8 @@
     {
       "english_source": "docs/development/release.md",
       "chinese_source": "docs/development/release.zh-CN.md",
-      "english_sha256": "5ff06a6556c03188f9f869c15e1c1ac628baed71340e0bacf646fbb0d08f3055",
-      "chinese_sha256": "b9f016626956cfb80ac79ea645f4703b1f13a4fef144369acb80ad3d51aedbf2"
+      "english_sha256": "f9d5b851d87f0df71e7ba3e2e66778aeb6f14b86f4e7086d0911fda2cea8844d",
+      "chinese_sha256": "bf4a4594a35e3d091d499b244566e3d2b7fed3e3e9aeaee7b440df08a313b291"
     },
     {
       "english_source": "docs/development/setup.md",
@@ -126,8 +126,8 @@
     {
       "english_source": "docs/development/testing.md",
       "chinese_source": "docs/development/testing.zh-CN.md",
-      "english_sha256": "230b7d0cf1012a7cd1c85f310f500c06ba116bb375d969f86401d595eb3188fb",
-      "chinese_sha256": "ffdea1eb0ce8d989cbee8a91f4d27cf91e2f424dac4b7a222785e0b00d13a92f"
+      "english_sha256": "47e345999a326ae13c2cb931a926a6efad134d4852e35df890fccfd62f0a2c0f",
+      "chinese_sha256": "55efe0c10dbf10e5fac04cbae46efffdabe7af06518a546ae053a771830b04c7"
     },
     {
       "english_source": "docs/extensions/README.md",

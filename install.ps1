@@ -18,9 +18,10 @@ else {
     $env:AWESOME_INSTALL_CANDIDATE
 }
 if ($CandidateMode -eq "0") {
-    if (-not [string]::IsNullOrWhiteSpace(
-        $env:AWESOME_INSTALL_CANDIDATE_ASSET_BASE
-    )) {
+    if ($env:AWESOME_INSTALL_ROOT -or $env:AWESOME_INSTALL_UPDATE_PATH) {
+        throw "Install isolation requires candidate mode."
+    }
+    if ($env:AWESOME_INSTALL_CANDIDATE_ASSET_BASE) {
         throw "Candidate asset base requires candidate mode."
     }
 }
@@ -67,7 +68,42 @@ if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     throw "LOCALAPPDATA is unavailable."
 }
 
-$InstallRoot = Join-Path $env:LOCALAPPDATA "Programs\Awesome"
+# Never let a test invocation reuse or reconcile a user's installation.
+function New-CandidateInstallRoot {
+    $TestRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd("\")
+    $HomeDir = Join-Path $TestRoot "home"
+    $Target = Join-Path $TestRoot "install"
+    if ($env:AWESOME_INSTALL_UPDATE_PATH -cne "0" -or
+        $env:AWESOME_INSTALL_ROOT -cne $Target -or
+        $TestRoot -notmatch '^[a-z]:\\' -or
+        [IO.Path]::GetFileName($TestRoot) -notmatch '^awesome-smoke-[a-z0-9_-]+$' -or
+        $env:AWESOME_HOME -cne (Join-Path $HomeDir ".awesome")) {
+        throw "Candidate install requires an isolated test root and disabled PATH updates."
+    }
+    foreach ($Name in @("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA")) {
+        if ([Environment]::GetEnvironmentVariable($Name) -cne $HomeDir) {
+            throw "Candidate install requires an isolated home."
+        }
+    }
+    $Directory = Get-Item -LiteralPath $HomeDir -Force
+    while ($null -ne $Directory) {
+        if ($Directory -isnot [IO.DirectoryInfo] -or
+            ($Directory.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Candidate home and parents must be ordinary directories."
+        }
+        $Directory = $Directory.Parent
+    }
+    # No -Force. Reject even an empty pre-existing directory or a dangling link.
+    New-Item -ItemType Directory -Path $Target | Out-Null
+    return $Target
+}
+
+$InstallRoot = if ($CandidateMode -eq "1") {
+    New-CandidateInstallRoot
+}
+else {
+    Join-Path $env:LOCALAPPDATA "Programs\Awesome"
+}
 $LauncherDir = Join-Path $InstallRoot "bin"
 
 function Assert-NativeSuccess([string]$Operation) {
@@ -359,6 +395,18 @@ function Invoke-InstallTransaction(
     }
 }
 
+function Get-LauncherUserPath([string]$UserPath, [string]$LauncherDir) {
+    foreach ($Entry in ($UserPath -split ";")) {
+        if ($Entry.TrimEnd("\") -ieq $LauncherDir) {
+            return $UserPath
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($UserPath)) {
+        return $LauncherDir
+    }
+    return "$LauncherDir;$($UserPath.TrimStart(';'))"
+}
+
 function Exit-InstallerScope(
     [AllowNull()][string]$Stage,
     [AllowNull()][IO.FileStream]$InstallLock,
@@ -540,18 +588,14 @@ try {
         -StagedApp $StagedApp `
         -LauncherDirectory $LauncherDir
 
+    if ($CandidateMode -eq "1") {
+        Write-Output "Awesome $Version candidate installed without updating PATH."
+        return
+    }
     try {
         $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-        $PathParts = @($UserPath -split ";" | Where-Object {
-            -not [string]::IsNullOrWhiteSpace($_)
-        })
-        if (-not ($PathParts | Where-Object { $_.TrimEnd("\") -ieq $LauncherDir })) {
-            $UpdatedPath = if ([string]::IsNullOrWhiteSpace($UserPath)) {
-                $LauncherDir
-            }
-            else {
-                "$LauncherDir;$($UserPath.TrimStart(';'))"
-            }
+        $UpdatedPath = Get-LauncherUserPath $UserPath $LauncherDir
+        if ($UpdatedPath -cne $UserPath) {
             [Environment]::SetEnvironmentVariable("Path", $UpdatedPath, "User")
         }
     }

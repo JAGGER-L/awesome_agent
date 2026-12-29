@@ -536,6 +536,19 @@ def test_release_gate_binds_artifacts_to_main_and_version_tag() -> None:
     verify_by_name = {
         step.get("name"): step for step in verify_steps if isinstance(step, dict)
     }
+    triggers = workflow["on"]
+    assert isinstance(triggers, dict)
+    option = triggers["workflow_dispatch"]["inputs"]["smoke_macos"]
+    assert option["type"] == "boolean" and option["default"] == "false"
+    smoke = verify_by_name["Smoke test isolated macOS candidate installation"]
+    assert smoke["if"] == (
+        "github.event_name == 'workflow_dispatch' && inputs.smoke_macos "
+        "&& matrix.os == 'macos-latest'"
+    )
+    assert "scripts/release/smoke_install.py dist/release" in smoke["run"]
+    assert verify_steps.index(
+        verify_by_name["Verify the downloaded release bundle"]
+    ) < (verify_steps.index(smoke))
     assert verify_by_name["Download the build-once artifacts"]["uses"] == (
         DOWNLOAD_ARTIFACT_V8
     )

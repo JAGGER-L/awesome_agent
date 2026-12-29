@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      smoke_macos:
+        description: Run the isolated macOS installer against this candidate
+        type: boolean
+        default: false
 
 permissions:
   checks: read
@@ -173,6 +178,10 @@ jobs:
           version="$(tr -d '\r\n' < VERSION)"
           uv run python scripts/release/verify_bundle.py \
             "dist/release/awesome-${version}.zip" "${version}"
+
+      - name: Smoke test isolated macOS candidate installation
+        if: github.event_name == 'workflow_dispatch' && inputs.smoke_macos && matrix.os == 'macos-latest'
+        run: uv run --locked --extra memory python scripts/release/smoke_install.py dist/release
 
   attest-release:
     name: Attest tagged release bundle
